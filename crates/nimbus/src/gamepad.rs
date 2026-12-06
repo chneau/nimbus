@@ -1,6 +1,8 @@
+#[cfg(not(target_os = "android"))]
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs, GilrsBuilder};
 use winit::event_loop::EventLoopProxy;
 use winit::keyboard::KeyCode;
@@ -53,6 +55,7 @@ pub enum PadAxis {
     RightTrigger,
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn spawn_reader(proxy: EventLoopProxy<AppEvent>) {
     std::thread::Builder::new()
         .name("gamepads".into())
@@ -60,12 +63,19 @@ pub fn spawn_reader(proxy: EventLoopProxy<AppEvent>) {
         .expect("spawn gamepad thread");
 }
 
+#[cfg(target_os = "android")]
+pub fn spawn_reader(proxy: EventLoopProxy<AppEvent>) {
+    crate::android_input::spawn_reader(proxy);
+}
+
 #[derive(Default)]
+#[cfg(not(target_os = "android"))]
 struct IgnoreList {
     ignore: Vec<(u16, u16)>,
     only: Vec<(u16, u16)>,
 }
 
+#[cfg(not(target_os = "android"))]
 fn parse_device_list(list: &str) -> Vec<(u16, u16)> {
     let hex = |s: &str| {
         let s = s.trim();
@@ -83,6 +93,7 @@ fn parse_device_list(list: &str) -> Vec<(u16, u16)> {
         .collect()
 }
 
+#[cfg(not(target_os = "android"))]
 impl IgnoreList {
     fn from_env() -> Self {
         let var = |name: &str| parse_device_list(&std::env::var(name).unwrap_or_default());
@@ -98,6 +109,7 @@ impl IgnoreList {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn button_bit(b: Button) -> u16 {
     match b {
         Button::South => button::A,
@@ -125,6 +137,7 @@ fn send_pad(proxy: &EventLoopProxy<AppEvent>, at: Instant, kind: PadEventKind) -
         .is_ok()
 }
 
+#[cfg(not(target_os = "android"))]
 fn reader(proxy: EventLoopProxy<AppEvent>) {
     let mut gilrs = match GilrsBuilder::new()
         .with_default_filters(false)
@@ -202,6 +215,7 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn connect(
     gilrs: &Gilrs,
     id: GamepadId,
@@ -261,6 +275,12 @@ pub struct Gamepads {
     nexus_until: Option<Instant>,
     scroll_active: bool,
     scroll_at: Instant,
+}
+
+impl Default for Gamepads {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Gamepads {

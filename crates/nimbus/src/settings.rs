@@ -95,7 +95,11 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            resolution: Resolution::P1080Hq,
+            resolution: if cfg!(target_os = "android") {
+                Resolution::P720
+            } else {
+                Resolution::P1080Hq
+            },
             codec: CodecPreference::Main,
             max_bitrate_mbps: 0,
             present: PresentPref::LowLatency,
@@ -112,7 +116,7 @@ impl Default for Settings {
             preset: Preset::Balanced,
             present_fps: 0,
             zero_copy: cfg!(target_os = "macos"),
-            software_decode: false,
+            software_decode: cfg!(target_os = "android"),
             locale: "en-US".into(),
             xcloud_region: None,
             check_updates_on_start: false,
@@ -208,6 +212,20 @@ pub struct Paths {
     pub cache_dir: PathBuf,
 }
 
+#[cfg(target_os = "android")]
+fn android_root() -> Option<PathBuf> {
+    let command = std::fs::read("/proc/self/cmdline").ok()?;
+    let name = command.split(|byte| *byte == 0).next()?;
+    let name = std::str::from_utf8(name).ok()?.split(':').next()?;
+    (!name.is_empty()).then(|| PathBuf::from("/data/user/0").join(name))
+}
+
+impl Default for Paths {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Paths {
     pub fn new() -> Self {
         if let Ok(dir) = std::env::var("NIMBUS_HOME") {
@@ -215,6 +233,13 @@ impl Paths {
             return Self {
                 config_dir: base.join("config"),
                 cache_dir: base.join("cache"),
+            };
+        }
+        #[cfg(target_os = "android")]
+        if let Some(root) = android_root() {
+            return Self {
+                config_dir: root.join("files"),
+                cache_dir: root.join("cache"),
             };
         }
         let dirs = directories::ProjectDirs::from("dev", "nimbus", "Nimbus");

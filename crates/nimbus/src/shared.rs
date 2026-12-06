@@ -74,8 +74,8 @@ pub enum AppEvent {
 pub struct MainTx(pub EventLoopProxy<AppEvent>);
 
 impl MainTx {
-    pub fn send(&self, msg: MainMsg) -> Result<(), ()> {
-        self.0.send_event(AppEvent::Main(msg)).map_err(|_| ())
+    pub fn send(&self, msg: MainMsg) -> bool {
+        self.0.send_event(AppEvent::Main(msg)).is_ok()
     }
 }
 

@@ -155,6 +155,10 @@ fn open_decoder(software: bool, width: u32, height: u32) -> Option<VideoDecoder>
             let _ = (software, width, height);
             VideoDecoder::new()
         }
+        #[cfg(target_os = "android")]
+        {
+            VideoDecoder::new(width, height, software)
+        }
     };
     match opened {
         Ok(d) => Some(d),

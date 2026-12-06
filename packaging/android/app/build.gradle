@@ -1,0 +1,47 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "dev.nimbus.nimbus"
+    compileSdk 35
+    ndkVersion "27.2.12479018"
+
+    defaultConfig {
+        applicationId "dev.nimbus.nimbus"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ["src/main/jniLibs"]
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}
+
+def repoRoot = file("${rootDir}/../..")
+def jniDir = file("${projectDir}/src/main/jniLibs")
+
+tasks.register("cargoBuild", Exec) {
+    workingDir repoRoot
+    commandLine "cargo", "ndk", "-t", "arm64-v8a", "-o", jniDir, "build", "-p", "nimbus", "--lib", "--release"
+    inputs.files(fileTree("${repoRoot}/crates"), "${repoRoot}/Cargo.toml", "${repoRoot}/Cargo.lock")
+    outputs.dir jniDir
+}
+
+preBuild.dependsOn cargoBuild

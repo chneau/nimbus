@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 default-run = "nimbus"
 
+[lib]
+name = "main"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
 [dependencies]
 xcloud = { path = "../xcloud" }
 nimbus-media = { path = "../media" }
@@ -25,8 +30,7 @@ sha2.workspace = true
 tar.workspace = true
 flate2.workspace = true
 
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
-gilrs = "0.11"
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "android-native-activity"] }
 cpal = "0.18"
 wgpu = "30"
 egui = { version = "0.38", features = ["default_fonts"] }
@@ -40,6 +44,13 @@ webbrowser = "1"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-metal = "0.3"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+gilrs = "0.11"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+ndk-context = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ash = "0.38"

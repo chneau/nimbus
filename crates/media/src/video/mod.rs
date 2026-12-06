@@ -30,6 +30,8 @@ pub fn dmabuf_supported() -> bool {
     DMA_BUF_SUPPORTED.load(Ordering::Relaxed)
 }
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "linux")]
 mod ffmpeg;
 #[cfg(target_os = "macos")]
@@ -37,6 +39,8 @@ pub mod videotoolbox;
 #[cfg(target_os = "windows")]
 mod win;
 
+#[cfg(target_os = "android")]
+pub use android::VideoDecoder;
 #[cfg(target_os = "linux")]
 pub use ffmpeg::{DmaBufLease, VideoDecoder};
 #[cfg(target_os = "macos")]
