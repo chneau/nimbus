@@ -9,7 +9,7 @@ pub use app::{
 };
 
 #[cfg(target_os = "android")]
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidApp) {
     app::android_main(app);
 }

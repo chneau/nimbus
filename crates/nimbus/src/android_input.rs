@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use jni::objects::{JIntArray, JObject, JString, JValue, JValueOwned};
-use jni::{Env, JavaVM};
+use jni::{Env, JavaVM, jni_sig, jni_str};
 use winit::event_loop::EventLoopProxy;
 use xcloud::protocol::input::button;
 
@@ -63,12 +63,8 @@ fn read_loop(proxy: EventLoopProxy<AppEvent>) {
         return;
     }
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) };
-    let Ok(vm) = vm else {
-        tracing::warn!("cannot attach Android JavaVM");
-        return;
-    };
     let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-        let class = env.find_class("android/view/InputDevice")?;
+        let class = env.find_class(jni_str!("android/view/InputDevice"))?;
         let mut connected: Option<i32> = None;
         let mut last = State::default();
         loop {
@@ -116,7 +112,7 @@ fn read_device(
     env: &mut Env,
     class: &jni::objects::JClass,
 ) -> jni::errors::Result<Option<(i32, String, State)>> {
-    let value = env.call_static_method(class, "getDeviceIds", "()[I", &[])?;
+    let value = env.call_static_method(class, jni_str!("getDeviceIds"), jni_sig!("()[I"), &[])?;
     let ids = unsafe {
         let object = value.l()?;
         if object.is_null() {
@@ -134,8 +130,8 @@ fn read_device(
         let device = env
             .call_static_method(
                 class,
-                "getDevice",
-                "(I)Landroid/view/InputDevice;",
+                jni_str!("getDevice"),
+                jni_sig!("(I)Landroid/view/InputDevice;"),
                 &[JValue::Int(id)],
             )?
             .l()?;
@@ -143,7 +139,7 @@ fn read_device(
             continue;
         }
         let sources = env
-            .call_method(&device, "getSources", "()I", &[])?
+            .call_method(&device, jni_str!("getSources"), jni_sig!("()I"), &[])?
             .i()
             .unwrap_or(0);
         if sources & (SOURCE_GAMEPAD | SOURCE_JOYSTICK) == 0 {
@@ -158,7 +154,12 @@ fn read_device(
 
 fn device_name(env: &mut Env, device: &JObject) -> Option<String> {
     let value = env
-        .call_method(device, "getName", "()Ljava/lang/String;", &[])
+        .call_method(
+            device,
+            jni_str!("getName"),
+            jni_sig!("()Ljava/lang/String;"),
+            &[],
+        )
         .ok()?;
     let JValueOwned::Object(name) = value else {
         return None;
@@ -167,21 +168,31 @@ fn device_name(env: &mut Env, device: &JObject) -> Option<String> {
         return None;
     }
     let name = unsafe { JString::from_raw(env, name.as_raw()) };
-    env.get_string(&name).ok().map(String::from)
+    name.mutf8_chars(env).ok().map(String::from)
 }
 
 fn read_state(env: &mut Env, device: &JObject) -> State {
     let key = |env: &mut Env, code: i32| {
-        env.call_method(device, "getKeyCodeState", "(I)I", &[JValue::Int(code)])
-            .ok()
-            .and_then(|value| value.i().ok())
-            .is_some_and(|value| value != 0)
+        env.call_method(
+            device,
+            jni_str!("getKeyCodeState"),
+            jni_sig!("(I)I"),
+            &[JValue::Int(code)],
+        )
+        .ok()
+        .and_then(|value| value.i().ok())
+        .is_some_and(|value| value != 0)
     };
     let axis = |env: &mut Env, code: i32| {
-        env.call_method(device, "getAxisValue", "(I)F", &[JValue::Int(code)])
-            .ok()
-            .and_then(|value| value.f().ok())
-            .unwrap_or(0.0)
+        env.call_method(
+            device,
+            jni_str!("getAxisValue"),
+            jni_sig!("(I)F"),
+            &[JValue::Int(code)],
+        )
+        .ok()
+        .and_then(|value| value.f().ok())
+        .unwrap_or(0.0)
     };
     let mut buttons = 0u16;
     for (code, bit) in [

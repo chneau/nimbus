@@ -2,7 +2,8 @@
 
 A native, low-latency **Xbox Remote Play** (stream from your own console) and
 **Xbox Cloud Gaming** (xCloud / Game Pass) client for **Apple Silicon Macs**,
-**Steam Deck / x86_64 Linux**, and **Windows x86_64**, written in Rust.
+**Steam Deck / x86_64 Linux**, **Windows x86_64**, and **Android arm64**,
+written in Rust.
 
 Inspired by [Greenlight](https://github.com/unknownskl/greenlight), but instead
 of wrapping the web player in Electron, every stage of the pipeline is native
@@ -35,6 +36,19 @@ Close Steam before installing on a Steam Deck.
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://cdn.jsdelivr.net/gh/chneau/nimbus@main/scripts/install-windows.ps1 | iex"
 ```
+
+**Android arm64**
+
+Download `app-debug.apk` from the latest successful **android** GitHub Actions
+run, or build it locally with the Android SDK/NDK and Gradle:
+
+```sh
+cargo install cargo-ndk --locked
+gradle -p packaging/android assembleDebug
+```
+
+The APK uses software H.264 decode and physical controllers through Android
+`InputDevice`; touch drives the UI. It targets Android 8.0+ arm64.
 
 The macOS installer uses `/Applications` when writable, otherwise
 `~/Applications`. Windows installs under `%LOCALAPPDATA%\Nimbus` and creates a

@@ -95,6 +95,7 @@ struct Shell {
 
 impl Shell {
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        #[cfg(not(target_os = "android"))]
         let size = LogicalSize::new(1280.0, 800.0);
         #[cfg(not(target_os = "android"))]
         let mut attrs = Window::default_attributes()
@@ -107,7 +108,7 @@ impl Shell {
                     .then_some(Fullscreen::Borderless(None)),
             );
         #[cfg(target_os = "android")]
-        let mut attrs = Window::default_attributes().with_title("Nimbus");
+        let attrs = Window::default_attributes().with_title("Nimbus");
         #[cfg(not(target_os = "android"))]
         let monitor = event_loop
             .primary_monitor()

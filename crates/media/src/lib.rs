@@ -7,7 +7,9 @@
         any(target_arch = "aarch64", target_arch = "x86_64")
     ),
 )))]
-compile_error!("Nimbus supports Apple Silicon Macs, x86_64 Linux/Steam Deck, and x86_64 Windows.");
+compile_error!(
+    "Nimbus supports Apple Silicon Macs, x86_64 Linux/Steam Deck, x86_64 Windows, and arm64 Android."
+);
 
 pub mod audio;
 pub mod video;
