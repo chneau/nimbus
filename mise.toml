@@ -92,6 +92,10 @@ description = "Build and publish the Steam Deck release to GitHub (optional tag)
 depends = ["deck:image"]
 run = "packaging/linux/release.sh"
 
+[tasks."android:build"]
+description = "Build the Android arm64 debug APK (needs Android SDK/NDK and Gradle)"
+run = "gradle -p packaging/android assembleDebug"
+
 [tasks."windows:build"]
 description = "Build the Windows release ZIP"
 run = "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1"
