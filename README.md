@@ -39,8 +39,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://cdn.jsdelivr
 
 **Android arm64**
 
-Download `app-debug.apk` from the latest successful **android** GitHub Actions
-run, or build it locally with the Android SDK/NDK and Gradle:
+Download the arm64 APK:
+
+```sh
+curl -L -o nimbus.apk https://github.com/chneau/nimbus/releases/download/v0.1.0-android.1/nimbus-android-arm64.apk
+```
+
+Or build it locally with the Android SDK/NDK and Gradle:
 
 ```sh
 cargo install cargo-ndk --locked
@@ -48,7 +53,8 @@ gradle -p packaging/android assembleDebug
 ```
 
 The APK uses software H.264 decode and physical controllers through Android
-`InputDevice`; touch drives the UI. It targets Android 8.0+ arm64.
+`InputDevice`; touch drives the UI. It targets Android 8.0+ arm64. The release
+APK is debug-signed.
 
 The macOS installer uses `/Applications` when writable, otherwise
 `~/Applications`. Windows installs under `%LOCALAPPDATA%\Nimbus` and creates a
