@@ -39,7 +39,7 @@ def jniDir = file("${projectDir}/src/main/jniLibs")
 
 tasks.register("cargoBuild", Exec) {
     workingDir repoRoot
-    commandLine "cargo", "ndk", "-t", "arm64-v8a", "-o", jniDir, "build", "-p", "nimbus", "--lib", "--release"
+    commandLine "cargo", "ndk", "-t", "arm64-v8a", "--platform", "26", "-o", jniDir, "build", "-p", "nimbus", "--lib", "--release"
     inputs.files(fileTree("${repoRoot}/crates"), "${repoRoot}/Cargo.toml", "${repoRoot}/Cargo.lock")
     outputs.dir jniDir
 }
