@@ -560,12 +560,9 @@ unsafe fn extract_frame(
             buffer_2d
                 .Lock2D(&raw mut scanline, &raw mut pitch)
                 .map_err(|error| MediaError::Decode(format!("Lock2D failed: {error}")))?;
-            let mut contiguous = 0u32;
-            let contiguous = if buffer_2d.GetContiguousLength(&raw mut contiguous).is_ok() {
-                contiguous as usize
-            } else {
-                expected
-            };
+            let contiguous = buffer_2d
+                .GetContiguousLength()
+                .map_or(expected, |length| length as usize);
             let result = (|| {
                 if scanline.is_null() || pitch <= 0 {
                     return Err(MediaError::Decode(
