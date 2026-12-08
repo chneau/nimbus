@@ -25,7 +25,7 @@ use windows::core::{GUID, Interface};
 use super::{BufferPool, CpuImage, Matrix, PixelLayout, Plane, VideoFrame};
 use crate::MediaError;
 
-const MFMediaType_Video: GUID = GUID::from_u128(0x7364_6976_0000_0010_8000_00aa00389b71);
+const MFMEDIA_TYPE_VIDEO: GUID = GUID::from_u128(0x7364_6976_0000_0010_8000_00aa00389b71);
 
 enum Backend {
     MediaFoundation(MediaFoundationDecoder),
@@ -359,12 +359,9 @@ impl MediaFoundationDecoder {
             match result {
                 Ok(()) => {
                     if let Some(sample) = sample {
-                        frames.push(extract_frame(
-                            &sample,
-                            self.width,
-                            self.height,
-                            &mut self.submitted,
-                        )?);
+                        frames.push(unsafe {
+                            extract_frame(&sample, self.width, self.height, &mut self.submitted)?
+                        });
                     }
                 }
                 Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => break,
@@ -418,14 +415,10 @@ unsafe fn activate_decoder(
     output_type: &IMFMediaType,
 ) -> Result<IMFTransform, String> {
     let input = register_type_info(
-        input_type
-            .GetGUID(&MF_MT_SUBTYPE)
-            .map_err(|error| error.to_string())?,
+        unsafe { input_type.GetGUID(&MF_MT_SUBTYPE) }.map_err(|error| error.to_string())?,
     );
     let output = register_type_info(
-        output_type
-            .GetGUID(&MF_MT_SUBTYPE)
-            .map_err(|error| error.to_string())?,
+        unsafe { output_type.GetGUID(&MF_MT_SUBTYPE) }.map_err(|error| error.to_string())?,
     );
     let mut activates: *mut Option<IMFActivate> = ptr::null_mut();
     let mut count = 0u32;
@@ -469,7 +462,7 @@ fn register_type_info(
     subtype: GUID,
 ) -> windows::Win32::Media::MediaFoundation::MFT_REGISTER_TYPE_INFO {
     windows::Win32::Media::MediaFoundation::MFT_REGISTER_TYPE_INFO {
-        guidMajorType: MFMediaType_Video,
+        guidMajorType: MFMEDIA_TYPE_VIDEO,
         guidSubtype: subtype,
     }
 }
@@ -483,7 +476,7 @@ unsafe fn create_video_type(
         let media_type: IMFMediaType =
             MFCreateMediaType().map_err(|error| format!("MFCreateMediaType failed: {error}"))?;
         media_type
-            .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+            .SetGUID(&MF_MT_MAJOR_TYPE, &MFMEDIA_TYPE_VIDEO)
             .map_err(|error| format!("SetGUID major failed: {error}"))?;
         media_type
             .SetGUID(&MF_MT_SUBTYPE, &subtype)
