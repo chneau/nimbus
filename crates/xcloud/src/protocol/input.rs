@@ -59,6 +59,16 @@ pub struct KeyEvent {
     pub pressed: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MouseEvent {
+    pub x: i32,
+    pub y: i32,
+    pub wheel_x: i32,
+    pub wheel_y: i32,
+    pub buttons: u8,
+    pub relative: u8,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServerInput {
     VideoSize { width: u32, height: u32 },
@@ -130,6 +140,7 @@ impl InputEncoder {
         timestamp_ms: f64,
         metadata: &[FrameMetadata],
         gamepads: &[(u8, GamepadState)],
+        mouse: &[MouseEvent],
         keys: &[KeyEvent],
     ) -> Option<Vec<u8>> {
         let mut report_type = 0u16;
@@ -138,6 +149,9 @@ impl InputEncoder {
         }
         if !gamepads.is_empty() {
             report_type |= report::GAMEPAD;
+        }
+        if !mouse.is_empty() {
+            report_type |= report::MOUSE;
         }
         if !keys.is_empty() {
             report_type |= report::KEYBOARD;
@@ -148,7 +162,14 @@ impl InputEncoder {
         self.sequence = self.sequence.wrapping_add(1);
 
         let mut buf = Vec::with_capacity(
-            14 + 1 + metadata.len() * 28 + 1 + gamepads.len() * 23 + 1 + keys.len() * 3,
+            14 + 1
+                + metadata.len() * 28
+                + 1
+                + gamepads.len() * 23
+                + 1
+                + mouse.len() * 18
+                + 1
+                + keys.len() * 3,
         );
         self.header(&mut buf, report_type, self.sequence, timestamp_ms);
 
@@ -184,6 +205,18 @@ impl InputEncoder {
                 buf.extend_from_slice(&g.right_trigger.to_le_bytes());
                 buf.extend_from_slice(&1u32.to_le_bytes());
                 buf.extend_from_slice(&1u32.to_be_bytes());
+            }
+        }
+
+        if !mouse.is_empty() {
+            buf.push(mouse.len().min(255) as u8);
+            for event in &mouse[..mouse.len().min(255)] {
+                buf.extend_from_slice(&(event.x as u32).to_le_bytes());
+                buf.extend_from_slice(&(event.y as u32).to_le_bytes());
+                buf.extend_from_slice(&(event.wheel_x as u32).to_le_bytes());
+                buf.extend_from_slice(&(event.wheel_y as u32).to_le_bytes());
+                buf.push(event.buttons);
+                buf.push(event.relative);
             }
         }
 

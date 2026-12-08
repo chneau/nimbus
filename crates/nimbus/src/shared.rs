@@ -84,6 +84,8 @@ pub struct Shared {
     pub menu_open: AtomicBool,
     deadzone_bits: AtomicU32,
     present_fps: AtomicU32,
+    keyboard_mouse: AtomicBool,
+    mouse_sensitivity_bits: AtomicU32,
 }
 
 impl Shared {
@@ -93,6 +95,8 @@ impl Shared {
             menu_open: AtomicBool::new(false),
             deadzone_bits: AtomicU32::new(deadzone.to_bits()),
             present_fps: AtomicU32::new(0),
+            keyboard_mouse: AtomicBool::new(false),
+            mouse_sensitivity_bits: AtomicU32::new(1.0f32.to_bits()),
         }
     }
 
@@ -110,6 +114,20 @@ impl Shared {
 
     pub fn set_present_fps(&self, v: u32) {
         self.present_fps.store(v, Ordering::Relaxed);
+    }
+
+    pub fn keyboard_mouse(&self) -> bool {
+        self.keyboard_mouse.load(Ordering::Relaxed)
+    }
+
+    pub fn mouse_sensitivity(&self) -> f32 {
+        f32::from_bits(self.mouse_sensitivity_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn set_keyboard_mouse(&self, enabled: bool, sensitivity: f32) {
+        self.keyboard_mouse.store(enabled, Ordering::Relaxed);
+        self.mouse_sensitivity_bits
+            .store(sensitivity.clamp(0.1, 5.0).to_bits(), Ordering::Relaxed);
     }
 
     pub fn menu_open(&self) -> bool {

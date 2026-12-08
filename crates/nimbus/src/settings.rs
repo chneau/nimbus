@@ -82,6 +82,8 @@ pub struct Settings {
     pub start_fullscreen: bool,
     pub deadzone: f32,
     pub audio_buffer_ms: u32,
+    pub keyboard_mouse: bool,
+    pub mouse_sensitivity: f32,
     pub playout_ms: u32,
     pub preset: Preset,
     pub present_fps: u32,
@@ -112,6 +114,8 @@ impl Default for Settings {
             start_fullscreen: false,
             deadzone: 0.08,
             audio_buffer_ms: 40,
+            keyboard_mouse: false,
+            mouse_sensitivity: 1.0,
             playout_ms: 50,
             preset: Preset::Balanced,
             present_fps: 0,
@@ -175,6 +179,7 @@ impl Settings {
         self.playout_ms = self.playout_ms.min(150);
         self.max_bitrate_mbps = self.max_bitrate_mbps.min(200_000);
         self.audio_buffer_ms = self.audio_buffer_ms.clamp(10, 200);
+        self.mouse_sensitivity = self.mouse_sensitivity.clamp(0.1, 5.0);
         self.deadzone = self.deadzone.clamp(0.0, 0.5);
         self.sharpness = self.sharpness.clamp(0.0, 1.0);
         if !UI_SCALES.iter().any(|s| (s - self.ui_scale).abs() < 0.001) {

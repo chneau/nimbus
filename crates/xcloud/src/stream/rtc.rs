@@ -18,7 +18,8 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::protocol::input::{
-    FrameMetadata, GamepadState, InputEncoder, KeyEvent, ServerInput, parse_server_packet,
+    FrameMetadata, GamepadState, InputEncoder, KeyEvent, MouseEvent, ServerInput,
+    parse_server_packet,
 };
 use crate::protocol::messages::{self, MessageEvent};
 
@@ -439,6 +440,7 @@ struct Driver {
     last_gamepad_send: Instant,
     pending_metadata: Vec<FrameMetadata>,
     pending_keys: Vec<KeyEvent>,
+    pending_mouse: Vec<MouseEvent>,
 
     last_keyframe_request: Option<Instant>,
 
@@ -492,6 +494,7 @@ pub(crate) fn spawn(init: DriverInit) -> Result<(StreamHandle, std::thread::Join
         last_gamepad_send: epoch,
         pending_metadata: Vec::new(),
         pending_keys: Vec::new(),
+        pending_mouse: Vec::new(),
         last_keyframe_request: None,
         stats: NetworkStats::default(),
         last_video_stats: None,
@@ -751,6 +754,9 @@ impl Driver {
                     self.pending_keys.extend(k);
                     input_changed = true;
                 }
+                Command::Mouse(m) => {
+                    self.pending_mouse.extend(m);
+                }
                 Command::RequestKeyframe => {
                     self.keyframe_needed = true;
                     self.waiting_for_clean_frame = false;
@@ -839,8 +845,12 @@ impl Driver {
         }
         let ts = self.ms();
         let metadata = std::mem::take(&mut self.pending_metadata);
+        let mouse = std::mem::take(&mut self.pending_mouse);
         let keys = std::mem::take(&mut self.pending_keys);
-        if let Some(pkt) = self.encoder.encode(ts, &metadata, &pads[..count], &keys) {
+        if let Some(pkt) = self
+            .encoder
+            .encode(ts, &metadata, &pads[..count], &mouse, &keys)
+        {
             self.send(ChannelKind::Input, true, pkt);
         }
         if include_pads {

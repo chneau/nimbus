@@ -1123,6 +1123,31 @@ impl SettingsUi {
                 self.settings.deadzone = dz as f32 / 100.0;
                 self.changed = true;
             }
+            self.changed |= choice(
+                ui,
+                "Keyboard & mouse",
+                &mut self.settings.keyboard_mouse,
+                &[(false, "Off"), (true, "On")],
+            );
+            ui.label(
+                RichText::new(
+                    "Click the video while streaming to capture the mouse; Esc releases it. In-stream menu also releases capture.",
+                )
+                .color(TEXT_DIM),
+            );
+            let mut sensitivity = (self.settings.mouse_sensitivity * 100.0).round() as u32;
+            if slider_u32(
+                ui,
+                "Mouse sensitivity",
+                &mut sensitivity,
+                10..=500,
+                10,
+                "%",
+                "Relative mouse movement sent to the remote game.",
+            ) {
+                self.settings.mouse_sensitivity = sensitivity as f32 / 100.0;
+                self.changed = true;
+            }
             self.changed |= slider_u32(
                 ui,
                 "Audio buffer",

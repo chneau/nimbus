@@ -322,6 +322,7 @@ impl App {
             .build()
             .expect("http client");
         shared.set_present_fps(settings.present_fps);
+        shared.set_keyboard_mouse(settings.keyboard_mouse, settings.mouse_sensitivity);
         let (backend_tx, backend_rx) = unbounded();
         let images = Images::new(
             rt.handle().clone(),
@@ -1312,6 +1313,10 @@ impl App {
         }
         self.shared.set_deadzone(self.settings.deadzone);
         self.shared.set_present_fps(self.settings.present_fps);
+        self.shared.set_keyboard_mouse(
+            self.settings.keyboard_mouse,
+            self.settings.mouse_sensitivity,
+        );
         #[cfg(target_os = "linux")]
         if !self.settings.zero_copy {
             nimbus_media::video::set_dmabuf_supported(false);

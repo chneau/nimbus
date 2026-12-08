@@ -24,10 +24,14 @@ use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
+use xcloud::protocol::input::{KeyEvent as StreamKeyEvent, MouseEvent};
+use xcloud::stream::{Command, StreamHandle};
 
 use crate::gamepad::Gamepads;
 use crate::settings::{Paths, Settings};
@@ -78,6 +82,111 @@ fn printable(text: &str) -> String {
         .collect()
 }
 
+fn windows_vkey(code: KeyCode) -> Option<u8> {
+    Some(match code {
+        KeyCode::Backquote => 0xC0,
+        KeyCode::Backslash => 0xDC,
+        KeyCode::BracketLeft => 0xDB,
+        KeyCode::BracketRight => 0xDD,
+        KeyCode::Comma => 0xBC,
+        KeyCode::Equal => 0xBB,
+        KeyCode::Minus => 0xBD,
+        KeyCode::Period => 0xBE,
+        KeyCode::Quote => 0xDE,
+        KeyCode::Semicolon => 0xBA,
+        KeyCode::Slash => 0xBF,
+        KeyCode::Backspace => 0x08,
+        KeyCode::Tab => 0x09,
+        KeyCode::Enter => 0x0D,
+        KeyCode::Escape => 0x1B,
+        KeyCode::Space => 0x20,
+        KeyCode::Delete => 0x2E,
+        KeyCode::End => 0x23,
+        KeyCode::Home => 0x24,
+        KeyCode::Insert => 0x2D,
+        KeyCode::PageDown => 0x22,
+        KeyCode::PageUp => 0x21,
+        KeyCode::ArrowDown => 0x28,
+        KeyCode::ArrowLeft => 0x25,
+        KeyCode::ArrowRight => 0x27,
+        KeyCode::ArrowUp => 0x26,
+        KeyCode::CapsLock => 0x14,
+        KeyCode::NumLock => 0x90,
+        KeyCode::ScrollLock => 0x91,
+        KeyCode::PrintScreen => 0x2C,
+        KeyCode::Pause => 0x13,
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => 0x10,
+        KeyCode::ControlLeft | KeyCode::ControlRight => 0x11,
+        KeyCode::AltLeft | KeyCode::AltRight => 0x12,
+        KeyCode::SuperLeft | KeyCode::SuperRight => 0x5B,
+        KeyCode::Numpad0 => 0x60,
+        KeyCode::Numpad1 => 0x61,
+        KeyCode::Numpad2 => 0x62,
+        KeyCode::Numpad3 => 0x63,
+        KeyCode::Numpad4 => 0x64,
+        KeyCode::Numpad5 => 0x65,
+        KeyCode::Numpad6 => 0x66,
+        KeyCode::Numpad7 => 0x67,
+        KeyCode::Numpad8 => 0x68,
+        KeyCode::Numpad9 => 0x69,
+        KeyCode::NumpadAdd => 0x6B,
+        KeyCode::NumpadDecimal => 0x6E,
+        KeyCode::NumpadDivide => 0x6F,
+        KeyCode::NumpadEnter => 0x0D,
+        KeyCode::NumpadMultiply => 0x6A,
+        KeyCode::NumpadSubtract => 0x6D,
+        KeyCode::F1 => 0x70,
+        KeyCode::F2 => 0x71,
+        KeyCode::F3 => 0x72,
+        KeyCode::F4 => 0x73,
+        KeyCode::F5 => 0x74,
+        KeyCode::F6 => 0x75,
+        KeyCode::F7 => 0x76,
+        KeyCode::F8 => 0x77,
+        KeyCode::F9 => 0x78,
+        KeyCode::F10 => 0x79,
+        KeyCode::F11 => 0x7A,
+        KeyCode::F12 => 0x7B,
+        KeyCode::KeyA => 0x41,
+        KeyCode::KeyB => 0x42,
+        KeyCode::KeyC => 0x43,
+        KeyCode::KeyD => 0x44,
+        KeyCode::KeyE => 0x45,
+        KeyCode::KeyF => 0x46,
+        KeyCode::KeyG => 0x47,
+        KeyCode::KeyH => 0x48,
+        KeyCode::KeyI => 0x49,
+        KeyCode::KeyJ => 0x4A,
+        KeyCode::KeyK => 0x4B,
+        KeyCode::KeyL => 0x4C,
+        KeyCode::KeyM => 0x4D,
+        KeyCode::KeyN => 0x4E,
+        KeyCode::KeyO => 0x4F,
+        KeyCode::KeyP => 0x50,
+        KeyCode::KeyQ => 0x51,
+        KeyCode::KeyR => 0x52,
+        KeyCode::KeyS => 0x53,
+        KeyCode::KeyT => 0x54,
+        KeyCode::KeyU => 0x55,
+        KeyCode::KeyV => 0x56,
+        KeyCode::KeyW => 0x57,
+        KeyCode::KeyX => 0x58,
+        KeyCode::KeyY => 0x59,
+        KeyCode::KeyZ => 0x5A,
+        KeyCode::Digit0 => 0x30,
+        KeyCode::Digit1 => 0x31,
+        KeyCode::Digit2 => 0x32,
+        KeyCode::Digit3 => 0x33,
+        KeyCode::Digit4 => 0x34,
+        KeyCode::Digit5 => 0x35,
+        KeyCode::Digit6 => 0x36,
+        KeyCode::Digit7 => 0x37,
+        KeyCode::Digit8 => 0x38,
+        KeyCode::Digit9 => 0x39,
+        _ => return None,
+    })
+}
+
 struct Shell {
     settings: Settings,
     paths: Paths,
@@ -90,10 +199,43 @@ struct Shell {
     pads: Gamepads,
     modifiers: ModifiersState,
     pointer: egui::Pos2,
+    mouse_captured: bool,
+    mouse_buttons: u8,
     error: Option<anyhow::Error>,
 }
 
 impl Shell {
+    fn game_stream(&self) -> Option<StreamHandle> {
+        self.shared.stream.lock().clone()
+    }
+
+    fn capture_mouse(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let _ = window
+            .set_cursor_grab(CursorGrabMode::Locked)
+            .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
+        window.set_cursor_visible(false);
+        self.mouse_captured = true;
+        self.mouse_buttons = 0;
+    }
+
+    fn release_mouse(&mut self) {
+        self.mouse_captured = false;
+        self.mouse_buttons = 0;
+        if let Some(window) = &self.window {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            window.set_cursor_visible(true);
+        }
+    }
+
+    fn send_mouse(&self, event: MouseEvent) {
+        if let Some(handle) = self.game_stream() {
+            handle.send(Command::Mouse(vec![event]));
+        }
+    }
+
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         #[cfg(not(target_os = "android"))]
         let size = LogicalSize::new(1280.0, 800.0);
@@ -266,6 +408,7 @@ impl Shell {
                     return;
                 }
                 Some(KeyCode::Escape | KeyCode::F10) if self.shared.is_streaming() => {
+                    self.release_mouse();
                     self.pads.release_keyboard();
                     self.pads.flush(&self.shared, &self.ui_tx);
                     self.ui(UiMsg::ToggleMenu);
@@ -275,6 +418,19 @@ impl Shell {
             }
         }
         if self.shared.game_input().is_some() {
+            if self.shared.keyboard_mouse() {
+                if self.mouse_captured
+                    && let Some(code) = code
+                    && let Some(vkey) = windows_vkey(code)
+                    && let Some(handle) = self.game_stream()
+                {
+                    handle.send(Command::Keys(vec![StreamKeyEvent {
+                        vkey,
+                        pressed: down,
+                    }]));
+                }
+                return;
+            }
             if !ev.repeat
                 && let Some(c) = code
             {
@@ -318,6 +474,7 @@ impl ApplicationHandler<AppEvent> for Shell {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.send_resize(),
             WindowEvent::Focused(focused) => {
                 if !focused {
+                    self.release_mouse();
                     self.pads.release_keyboard();
                     if self.shared.game_input().is_some() {
                         self.pads.flush(&self.shared, &self.ui_tx);
@@ -334,12 +491,48 @@ impl ApplicationHandler<AppEvent> for Shell {
                 ..
             } => self.on_key(event),
             WindowEvent::CursorMoved { position, .. } => {
+                if self.mouse_captured {
+                    return;
+                }
                 let s = self.scale();
                 self.pointer = egui::pos2(position.x as f32 / s, position.y as f32 / s);
                 self.ui(UiMsg::Input(UiInput::PointerMoved(self.pointer)));
             }
             WindowEvent::CursorLeft { .. } => self.ui(UiMsg::Input(UiInput::PointerGone)),
             WindowEvent::MouseInput { state, button, .. } => {
+                if self.shared.keyboard_mouse()
+                    && self.shared.game_input().is_some()
+                    && !self.shared.menu_open()
+                {
+                    let pressed = state == ElementState::Pressed;
+                    if !self.mouse_captured && pressed && button == MouseButton::Left {
+                        self.capture_mouse();
+                    }
+                    if self.mouse_captured {
+                        let bit = match button {
+                            MouseButton::Left => 1,
+                            MouseButton::Right => 2,
+                            MouseButton::Middle => 4,
+                            MouseButton::Back => 8,
+                            MouseButton::Forward => 16,
+                            MouseButton::Other(_) => 0,
+                        };
+                        if pressed {
+                            self.mouse_buttons |= bit;
+                        } else {
+                            self.mouse_buttons &= !bit;
+                        }
+                        self.send_mouse(MouseEvent {
+                            x: 0,
+                            y: 0,
+                            wheel_x: 0,
+                            wheel_y: 0,
+                            buttons: self.mouse_buttons,
+                            relative: 0,
+                        });
+                    }
+                    return;
+                }
                 let button = match button {
                     MouseButton::Left => egui::PointerButton::Primary,
                     MouseButton::Right => egui::PointerButton::Secondary,
@@ -376,6 +569,21 @@ impl ApplicationHandler<AppEvent> for Shell {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.mouse_captured {
+                    let wheel = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y.round() as i32,
+                        MouseScrollDelta::PixelDelta(p) => p.y.signum() as i32,
+                    };
+                    self.send_mouse(MouseEvent {
+                        x: 0,
+                        y: 0,
+                        wheel_x: 0,
+                        wheel_y: wheel,
+                        buttons: self.mouse_buttons,
+                        relative: 0,
+                    });
+                    return;
+                }
                 let (delta, unit) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => {
                         (egui::vec2(x, y), egui::MouseWheelUnit::Line)
@@ -391,6 +599,32 @@ impl ApplicationHandler<AppEvent> for Shell {
                 self.ui(UiMsg::Input(UiInput::Scroll { delta, unit }));
             }
             _ => {}
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        if !self.mouse_captured {
+            return;
+        }
+        if let DeviceEvent::MouseMotion { delta } = event {
+            let scale = self.shared.mouse_sensitivity();
+            let x = (delta.0 as f32 * scale).round() as i32;
+            let y = (delta.1 as f32 * scale).round() as i32;
+            if x != 0 || y != 0 {
+                self.send_mouse(MouseEvent {
+                    x,
+                    y,
+                    wheel_x: 0,
+                    wheel_y: 0,
+                    buttons: self.mouse_buttons,
+                    relative: 0,
+                });
+            }
         }
     }
 
@@ -429,6 +663,13 @@ impl ApplicationHandler<AppEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.mouse_captured
+            && (!self.shared.keyboard_mouse()
+                || self.shared.menu_open()
+                || !self.shared.is_streaming())
+        {
+            self.release_mouse();
+        }
         self.pads.flush(&self.shared, &self.ui_tx);
         event_loop.set_control_flow(match self.pads.next_tick() {
             Some(t) => ControlFlow::WaitUntil(t),
@@ -509,6 +750,8 @@ fn run(event_loop: EventLoop<AppEvent>, paths: Paths, settings: Settings) -> Res
         pads: Gamepads::new(),
         modifiers: ModifiersState::empty(),
         pointer: egui::Pos2::ZERO,
+        mouse_captured: false,
+        mouse_buttons: 0,
         error: None,
     };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -10,7 +10,7 @@ use crossbeam_channel::{RecvTimeoutError, Sender};
 
 pub use session::{CodecPreference, SessionProgress, StreamConfig, StreamSession, start_stream};
 
-use crate::protocol::input::{FrameMetadata, GamepadState, KeyEvent};
+use crate::protocol::input::{FrameMetadata, GamepadState, KeyEvent, MouseEvent};
 use crate::protocol::messages::Dialog;
 
 #[derive(Clone)]
@@ -77,6 +77,7 @@ pub enum Command {
     GamepadConnected(u8, bool),
     FrameMetadata(FrameMetadata),
     Keys(Vec<KeyEvent>),
+    Mouse(Vec<MouseEvent>),
     RequestKeyframe,
     SetPlayout(u32),
     DialogResult {
