@@ -322,7 +322,12 @@ impl App {
             .build()
             .expect("http client");
         shared.set_present_fps(settings.present_fps);
-        shared.set_keyboard_mouse(settings.keyboard_mouse, settings.mouse_sensitivity);
+        shared.set_keyboard_mouse(
+            settings.keyboard_mouse,
+            settings.keyboard_native,
+            settings.mouse_mode as u32,
+            settings.mouse_sensitivity,
+        );
         let (backend_tx, backend_rx) = unbounded();
         let images = Images::new(
             rt.handle().clone(),
@@ -1315,6 +1320,8 @@ impl App {
         self.shared.set_present_fps(self.settings.present_fps);
         self.shared.set_keyboard_mouse(
             self.settings.keyboard_mouse,
+            self.settings.keyboard_native,
+            self.settings.mouse_mode as u32,
             self.settings.mouse_sensitivity,
         );
         #[cfg(target_os = "linux")]

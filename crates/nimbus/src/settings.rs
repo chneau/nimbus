@@ -30,6 +30,23 @@ pub enum Upscaling {
     Fsr,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum MouseMode {
+    Native,
+    #[default]
+    RightStick,
+}
+
+impl MouseMode {
+    pub const ALL: [Self; 2] = [Self::RightStick, Self::Native];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RightStick => "Right stick (gamepad)",
+            Self::Native => "Native mouse",
+        }
+    }
+}
+
 pub const UI_SCALES: [f32; 4] = [0.9, 1.0, 1.1, 1.25];
 
 fn default_ui_scale() -> f32 {
@@ -83,6 +100,8 @@ pub struct Settings {
     pub deadzone: f32,
     pub audio_buffer_ms: u32,
     pub keyboard_mouse: bool,
+    pub keyboard_native: bool,
+    pub mouse_mode: MouseMode,
     pub mouse_sensitivity: f32,
     pub playout_ms: u32,
     pub preset: Preset,
@@ -115,6 +134,8 @@ impl Default for Settings {
             deadzone: 0.08,
             audio_buffer_ms: 40,
             keyboard_mouse: false,
+            keyboard_native: false,
+            mouse_mode: MouseMode::RightStick,
             mouse_sensitivity: 1.0,
             playout_ms: 50,
             preset: Preset::Balanced,

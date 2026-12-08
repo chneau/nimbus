@@ -104,10 +104,11 @@ depending on vsync phase. The stats overlay (F1) shows the live breakdown
   Enter=A, Backspace=B, X, Y, arrows=D-pad, WASD=left stick, `[`/`]`=bumpers,
   `-`/`=`=triggers, M=Menu, V=View, N=Nexus).
 * Optional **keyboard & mouse gaming** on Windows (and other desktops): enable
-  it in Settings, start a stream, then click the video to capture. Relative raw
-  mouse motion, five buttons, wheel and Windows virtual-key keyboard reports are
-  sent to the console; Esc or opening the in-stream menu releases capture.
-  Mouse sensitivity is adjustable and persisted.
+  it in Settings, start a stream, then click the video to capture. The default
+  mouse mode drives the right stick with speed-based shaping, sensitivity,
+  smoothing and centre return; a native mode sends raw relative mouse reports.
+  Keyboard can use the gamepad mapping or native Windows virtual-key reports.
+  Esc or opening the in-stream menu releases capture.
 * **Forced presentation FPS** (Off/24/30/40/60): caps presentation independently
   of decode; useful for a 30 fps target on a 60 fps stream.
 * Hotkeys: **F1** stats, **F11** fullscreen, **Esc/F10** menu.
@@ -252,8 +253,10 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 | Check for updates on start | optional GitHub release check; never installs automatically |
 | Reset settings | restore defaults (does not sign out) |
 | Stick deadzone | applies live |
-| Keyboard & mouse | relative mouse + keyboard reports while streaming; click the video to capture, Esc/menu releases |
-| Mouse sensitivity | scales relative mouse movement sent to the console |
+| Keyboard & mouse | gamepad-mapped or native keyboard plus right-stick/native mouse; click the video to capture, Esc/menu releases |
+| Keyboard mode | Gamepad mapping (WASD/keys act as controller) or Native keyboard |
+| Mouse mode | Right stick (speed-shaped camera movement) or Native mouse reports |
+| Mouse sensitivity | scales right-stick deflection or native mouse movement |
 | Audio buffer | 20/40/60/100 ms jitter target, applies next stream; output callback requests 5 ms, 48 kHz Opus with resampling when the device differs |
 
 The stats overlay distinguishes presented, stream and target fps. It also

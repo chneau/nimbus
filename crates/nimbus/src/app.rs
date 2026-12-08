@@ -16,9 +16,10 @@ pub mod shared;
 pub mod ui;
 pub mod update;
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -201,6 +202,7 @@ struct Shell {
     pointer: egui::Pos2,
     mouse_captured: bool,
     mouse_buttons: u8,
+    mouse_samples: VecDeque<(Instant, f64, f64)>,
     error: Option<anyhow::Error>,
 }
 
@@ -219,11 +221,14 @@ impl Shell {
         window.set_cursor_visible(false);
         self.mouse_captured = true;
         self.mouse_buttons = 0;
+        self.mouse_samples.clear();
     }
 
     fn release_mouse(&mut self) {
         self.mouse_captured = false;
         self.mouse_buttons = 0;
+        self.mouse_samples.clear();
+        self.pads.set_mouse_stick(0.0, 0.0);
         if let Some(window) = &self.window {
             let _ = window.set_cursor_grab(CursorGrabMode::None);
             window.set_cursor_visible(true);
@@ -234,6 +239,32 @@ impl Shell {
         if let Some(handle) = self.game_stream() {
             handle.send(Command::Mouse(vec![event]));
         }
+    }
+
+    fn update_mouse_stick(&mut self, now: Instant) {
+        if !self.mouse_captured || self.shared.mouse_mode() != 1 {
+            self.pads.set_mouse_stick(0.0, 0.0);
+            return;
+        }
+        let window = Duration::from_millis(24);
+        while let Some((at, _, _)) = self.mouse_samples.front() {
+            if now.saturating_duration_since(*at) > window {
+                self.mouse_samples.pop_front();
+            } else {
+                break;
+            }
+        }
+        let mut dx = 0.0;
+        let mut dy = 0.0;
+        for (_, x, y) in &self.mouse_samples {
+            dx += *x;
+            dy += *y;
+        }
+        let gain = (self.shared.mouse_sensitivity() * 2.0 / 24.0) as f64;
+        self.pads.set_mouse_stick(
+            (dx * gain).clamp(-1.0, 1.0) as f32,
+            (-(dy * gain)).clamp(-1.0, 1.0) as f32,
+        );
     }
 
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
@@ -419,15 +450,22 @@ impl Shell {
         }
         if self.shared.game_input().is_some() {
             if self.shared.keyboard_mouse() {
-                if self.mouse_captured
-                    && let Some(code) = code
-                    && let Some(vkey) = windows_vkey(code)
-                    && let Some(handle) = self.game_stream()
+                if self.shared.keyboard_native() {
+                    if self.mouse_captured
+                        && let Some(code) = code
+                        && let Some(vkey) = windows_vkey(code)
+                        && let Some(handle) = self.game_stream()
+                    {
+                        handle.send(Command::Keys(vec![StreamKeyEvent {
+                            vkey,
+                            pressed: down,
+                        }]));
+                    }
+                } else if !ev.repeat
+                    && let Some(c) = code
                 {
-                    handle.send(Command::Keys(vec![StreamKeyEvent {
-                        vkey,
-                        pressed: down,
-                    }]));
+                    self.pads.handle_key(c, down, at);
+                    self.pads.flush(&self.shared, &self.ui_tx);
                 }
                 return;
             }
@@ -612,18 +650,26 @@ impl ApplicationHandler<AppEvent> for Shell {
             return;
         }
         if let DeviceEvent::MouseMotion { delta } = event {
-            let scale = self.shared.mouse_sensitivity();
-            let x = (delta.0 as f32 * scale).round() as i32;
-            let y = (delta.1 as f32 * scale).round() as i32;
-            if x != 0 || y != 0 {
-                self.send_mouse(MouseEvent {
-                    x,
-                    y,
-                    wheel_x: 0,
-                    wheel_y: 0,
-                    buttons: self.mouse_buttons,
-                    relative: 0,
-                });
+            if self.shared.mouse_mode() == 0 {
+                let scale = self.shared.mouse_sensitivity();
+                let x = (delta.0 as f32 * scale).round() as i32;
+                let y = (delta.1 as f32 * scale).round() as i32;
+                if x != 0 || y != 0 {
+                    self.send_mouse(MouseEvent {
+                        x,
+                        y,
+                        wheel_x: 0,
+                        wheel_y: 0,
+                        buttons: self.mouse_buttons,
+                        relative: 0,
+                    });
+                }
+            } else {
+                self.mouse_samples
+                    .push_back((Instant::now(), delta.0, delta.1));
+                while self.mouse_samples.len() > 256 {
+                    self.mouse_samples.pop_front();
+                }
             }
         }
     }
@@ -670,8 +716,16 @@ impl ApplicationHandler<AppEvent> for Shell {
         {
             self.release_mouse();
         }
+        let now = Instant::now();
+        self.update_mouse_stick(now);
         self.pads.flush(&self.shared, &self.ui_tx);
-        event_loop.set_control_flow(match self.pads.next_tick() {
+        let mouse_tick = (self.mouse_captured && self.shared.mouse_mode() == 1)
+            .then(|| now + Duration::from_millis(8));
+        let next = match (self.pads.next_tick(), mouse_tick) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        event_loop.set_control_flow(match next {
             Some(t) => ControlFlow::WaitUntil(t),
             None => ControlFlow::Wait,
         });
@@ -752,6 +806,7 @@ fn run(event_loop: EventLoop<AppEvent>, paths: Paths, settings: Settings) -> Res
         pointer: egui::Pos2::ZERO,
         mouse_captured: false,
         mouse_buttons: 0,
+        mouse_samples: VecDeque::new(),
         error: None,
     };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

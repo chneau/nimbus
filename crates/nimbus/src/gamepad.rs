@@ -275,6 +275,9 @@ pub struct Gamepads {
     nexus_until: Option<Instant>,
     scroll_active: bool,
     scroll_at: Instant,
+    mouse_stick: (f32, f32),
+    mouse_active: bool,
+    mouse_dirty: bool,
 }
 
 impl Default for Gamepads {
@@ -296,6 +299,9 @@ impl Gamepads {
             nexus_until: None,
             scroll_active: false,
             scroll_at: Instant::now(),
+            mouse_stick: (0.0, 0.0),
+            mouse_active: false,
+            mouse_dirty: false,
         }
     }
 
@@ -490,7 +496,29 @@ impl Gamepads {
             raw.lt = raw.lt.max(k.lt);
             raw.rt = raw.rt.max(k.rt);
         }
+        if slot == 0 && (self.mouse_active || self.mouse_dirty) {
+            raw.rx = self.mouse_stick.0;
+            raw.ry = self.mouse_stick.1;
+        }
         raw
+    }
+
+    pub fn set_mouse_stick(&mut self, x: f32, y: f32) {
+        let x = x.clamp(-1.0, 1.0);
+        let y = y.clamp(-1.0, 1.0);
+        let active = x.abs() > 0.001 || y.abs() > 0.001;
+        if self.mouse_stick == (x, y) && self.mouse_active == active {
+            return;
+        }
+        self.mouse_stick = (x, y);
+        self.mouse_active = active;
+        self.mouse_dirty = true;
+        for pad in &mut self.pads {
+            if pad.slot == 0 {
+                pad.dirty = true;
+                pad.at = Some(Instant::now());
+            }
+        }
     }
 
     pub fn flush(&mut self, shared: &Shared, ui: &crossbeam_channel::Sender<UiMsg>) {
@@ -551,6 +579,11 @@ impl Gamepads {
                     count += 1;
                 }
             }
+            if self.mouse_active && !slots[..count].contains(&0) {
+                slots[count] = 0;
+                ats[count] = Some(now);
+                count += 1;
+            }
             let keyboard_at = std::mem::take(&mut self.keyboard_at);
             if std::mem::take(&mut self.keyboard_dirty) {
                 if let Some(i) = slots[..count].iter().position(|s| *s == 0) {
@@ -572,6 +605,7 @@ impl Gamepads {
                     ats[i].unwrap_or(now),
                 );
             }
+            self.mouse_dirty = false;
             self.nav_held = None;
             self.scroll_active = false;
         } else {

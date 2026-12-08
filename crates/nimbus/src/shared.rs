@@ -85,6 +85,8 @@ pub struct Shared {
     deadzone_bits: AtomicU32,
     present_fps: AtomicU32,
     keyboard_mouse: AtomicBool,
+    keyboard_native: AtomicBool,
+    mouse_mode: AtomicU32,
     mouse_sensitivity_bits: AtomicU32,
 }
 
@@ -96,6 +98,8 @@ impl Shared {
             deadzone_bits: AtomicU32::new(deadzone.to_bits()),
             present_fps: AtomicU32::new(0),
             keyboard_mouse: AtomicBool::new(false),
+            keyboard_native: AtomicBool::new(false),
+            mouse_mode: AtomicU32::new(0),
             mouse_sensitivity_bits: AtomicU32::new(1.0f32.to_bits()),
         }
     }
@@ -124,8 +128,18 @@ impl Shared {
         f32::from_bits(self.mouse_sensitivity_bits.load(Ordering::Relaxed))
     }
 
-    pub fn set_keyboard_mouse(&self, enabled: bool, sensitivity: f32) {
+    pub fn keyboard_native(&self) -> bool {
+        self.keyboard_native.load(Ordering::Relaxed)
+    }
+
+    pub fn mouse_mode(&self) -> u32 {
+        self.mouse_mode.load(Ordering::Relaxed)
+    }
+
+    pub fn set_keyboard_mouse(&self, enabled: bool, native: bool, mode: u32, sensitivity: f32) {
         self.keyboard_mouse.store(enabled, Ordering::Relaxed);
+        self.keyboard_native.store(native, Ordering::Relaxed);
+        self.mouse_mode.store(mode, Ordering::Relaxed);
         self.mouse_sensitivity_bits
             .store(sensitivity.clamp(0.1, 5.0).to_bits(), Ordering::Relaxed);
     }

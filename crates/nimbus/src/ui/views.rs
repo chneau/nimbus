@@ -12,7 +12,7 @@ use xcloud::stream::CodecPreference;
 use super::app::{App, DoctorAction, Load, LoginState, Screen, StreamTarget, Tab};
 use super::images::Images;
 use super::style::{ACCENT, ACCENT_BRIGHT, BG_CARD, BG_CARD_HOVER, TEXT_DIM, paint_focus_ring};
-use crate::settings::{PresentPref, Preset, Settings, UI_SCALES, Upscaling};
+use crate::settings::{MouseMode, PresentPref, Preset, Settings, UI_SCALES, Upscaling};
 use crate::shared::MainMsg;
 use crate::update::{self, UpdateState};
 
@@ -1135,6 +1135,23 @@ impl SettingsUi {
                 )
                 .color(TEXT_DIM),
             );
+            self.changed |= choice(
+                ui,
+                "Keyboard mode",
+                &mut self.settings.keyboard_native,
+                &[(false, "Gamepad mapping"), (true, "Native keyboard")],
+            );
+            let modes: Vec<(MouseMode, &str)> =
+                MouseMode::ALL.iter().map(|m| (*m, m.label())).collect();
+            self.changed |= choice(ui, "Mouse mode", &mut self.settings.mouse_mode, &modes);
+            if self.settings.mouse_mode == MouseMode::RightStick {
+                ui.label(
+                    RichText::new(
+                        "Mouse movement drives the right stick. Native mouse sends raw mouse reports instead.",
+                    )
+                    .color(TEXT_DIM),
+                );
+            }
             let mut sensitivity = (self.settings.mouse_sensitivity * 100.0).round() as u32;
             if slider_u32(
                 ui,
