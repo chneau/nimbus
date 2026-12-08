@@ -331,18 +331,18 @@ impl MediaFoundationDecoder {
         loop {
             let provides_samples =
                 self.output_info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 != 0;
-            let sample =
-                if provides_samples {
-                    None
-                } else {
-                    let size = self
-                        .output_info
-                        .cbSize
-                        .max(self.width.saturating_mul(self.height).saturating_mul(3) / 2);
-                    Some(create_empty_sample(size as usize).map_err(|error| {
-                        MediaError::Decode(format!("Media Foundation: {error}"))
-                    })?)
-                };
+            let sample = if provides_samples {
+                None
+            } else {
+                let size = self
+                    .output_info
+                    .cbSize
+                    .max(self.width.saturating_mul(self.height).saturating_mul(3) / 2);
+                Some(unsafe {
+                    create_empty_sample(size as usize)
+                        .map_err(|error| MediaError::Decode(format!("Media Foundation: {error}")))?
+                })
+            };
             let mut output = MFT_OUTPUT_DATA_BUFFER {
                 dwStreamID: 0,
                 pSample: std::mem::ManuallyDrop::new(sample),
