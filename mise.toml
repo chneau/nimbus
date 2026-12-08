@@ -100,6 +100,15 @@ run = "gradle -p packaging/android assembleDebug"
 description = "Build the Windows release ZIP"
 run = "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1"
 
+[tasks."windows:cross:image"]
+description = "Build the Linux→Windows cross-compilation image (Docker + MinGW)"
+run = "docker build --platform linux/amd64 -f packaging/windows/cross.Dockerfile -t nimbus-windows-cross packaging/windows"
+
+[tasks."windows:cross"]
+description = "Cross-compile the Windows x86_64 release ZIP from Linux"
+depends = ["windows:cross:image"]
+run = "packaging/windows/cross-run.sh"
+
 [tasks."windows:release"]
 description = "Build and publish the Windows release to GitHub"
 run = "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/release.ps1"

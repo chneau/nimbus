@@ -152,7 +152,8 @@ Plain `cargo …` commands work too inside a mise-activated shell.
 
 ### Windows
 
-Windows prefers the Media Foundation hardware H.264 decoder, with the bundled OpenH264 decoder as fallback. It needs the Rust MSVC toolchain
+Windows prefers the Media Foundation hardware H.264 decoder in low-latency mode,
+with the bundled OpenH264 decoder as fallback. It needs the Rust MSVC toolchain
 plus `nasm` for the decoder build. Install `nasm` (for example
 `choco install nasm`) and make it available on `PATH`. In PowerShell:
 
@@ -162,7 +163,9 @@ packaging/windows/build.ps1
 ```
 
 `packaging/windows/build.ps1` writes `target/windows/nimbus-windows-x86_64.zip`
-and `SHA256SUMS`. If no Media Foundation hardware decoder is available, OpenH264
+and `SHA256SUMS`. From Linux, `mise run windows:cross` cross-compiles the same
+release ZIP in Docker with MinGW; `mise run windows:cross:image` rebuilds the
+container. If no Media Foundation hardware decoder is available, OpenH264
 CPU decode is used; Settings → Advanced can force it. VA-API/DMA-BUF and the
 SteamOS-specific Doctor actions do not apply.
 
@@ -327,8 +330,9 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   options are grouped separately; zero-copy and start-fullscreen are next-stream
   / next-launch settings, while playout, presentation, forced FPS, upscaling
   and sharpening apply live.
-* Windows uses Media Foundation hardware H.264 decode when available, with
-  bundled OpenH264 CPU fallback. Settings → Advanced can force software decode.
+* Windows uses Media Foundation hardware H.264 decode in low-latency mode when
+  available, with bundled OpenH264 CPU fallback. Settings → Advanced can force
+  software decode.
   Self-update is supported only for the Linux/Steam Deck build.
 * The Steam Deck still uses FFmpeg (H.264 + VA-API only). The DMA-BUF import
   path requires `VULKAN_EXTERNAL_MEMORY_DMA_BUF` plus

@@ -560,6 +560,12 @@ unsafe fn extract_frame(
             buffer_2d
                 .Lock2D(&raw mut scanline, &raw mut pitch)
                 .map_err(|error| MediaError::Decode(format!("Lock2D failed: {error}")))?;
+            let mut contiguous = 0u32;
+            let contiguous = if buffer_2d.GetContiguousLength(&raw mut contiguous).is_ok() {
+                contiguous as usize
+            } else {
+                expected
+            };
             let result = (|| {
                 if scanline.is_null() || pitch <= 0 {
                     return Err(MediaError::Decode(
@@ -572,17 +578,24 @@ unsafe fn extract_frame(
                         "Media Foundation pitch {pitch} is smaller than width {width}"
                     )));
                 }
+                let visible_height = height as usize;
+                let padded_height = contiguous
+                    .checked_div(width as usize)
+                    .and_then(|rows| rows.checked_mul(2))
+                    .and_then(|value| value.checked_div(3))
+                    .filter(|padded| *padded >= visible_height)
+                    .unwrap_or(visible_height);
                 let mut data = vec![0u8; expected];
-                for row in 0..height as usize {
+                for row in 0..visible_height {
                     ptr::copy_nonoverlapping(
                         scanline.add(row * pitch),
                         data.as_mut_ptr().add(row * width as usize),
                         width as usize,
                     );
                 }
-                let uv = scanline.add(pitch * height as usize);
-                let uv_offset = width as usize * height as usize;
-                for row in 0..height as usize / 2 {
+                let uv = scanline.add(pitch * padded_height);
+                let uv_offset = width as usize * visible_height;
+                for row in 0..visible_height / 2 {
                     ptr::copy_nonoverlapping(
                         uv.add(row * pitch),
                         data.as_mut_ptr().add(uv_offset + row * width as usize),
@@ -599,14 +612,43 @@ unsafe fn extract_frame(
             buffer
                 .Lock(&raw mut source, None, Some(&raw mut length))
                 .map_err(|error| MediaError::Decode(format!("Lock failed: {error}")))?;
-            let result = if length as usize != expected {
+            let length = length as usize;
+            let result = if length < expected {
                 Err(MediaError::Decode(format!(
-                    "Media Foundation returned {} bytes; expected {expected}",
-                    length
+                    "Media Foundation returned {length} bytes; expected {expected}"
                 )))
             } else {
+                let row = width as usize;
+                let visible_height = height as usize;
+                let padded_height = length
+                    .checked_div(row)
+                    .and_then(|rows| rows.checked_mul(2))
+                    .and_then(|value| value.checked_div(3))
+                    .filter(|padded| {
+                        *padded >= visible_height
+                            && row * *padded + row * (visible_height / 2) <= length
+                    });
                 let mut data = vec![0u8; expected];
-                ptr::copy_nonoverlapping(source, data.as_mut_ptr(), expected);
+                if let Some(padded_height) = padded_height {
+                    for row_index in 0..height as usize {
+                        ptr::copy_nonoverlapping(
+                            source.add(row_index * row),
+                            data.as_mut_ptr().add(row_index * row),
+                            row,
+                        );
+                    }
+                    let uv = source.add(row * padded_height);
+                    let uv_offset = row * height as usize;
+                    for row_index in 0..height as usize / 2 {
+                        ptr::copy_nonoverlapping(
+                            uv.add(row_index * row),
+                            data.as_mut_ptr().add(uv_offset + row_index * row),
+                            row,
+                        );
+                    }
+                } else {
+                    ptr::copy_nonoverlapping(source, data.as_mut_ptr(), expected);
+                }
                 Ok(data)
             };
             let _ = buffer.Unlock();
