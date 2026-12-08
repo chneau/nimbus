@@ -1204,7 +1204,7 @@ impl SettingsUi {
                     "H.264 decoding",
                     &mut self.settings.software_decode,
                     &[
-                        (false, "Hardware (Media Foundation)"),
+                        (false, "Hardware (Media Foundation, low latency)"),
                         (true, "Software (OpenH264)"),
                     ],
                 );

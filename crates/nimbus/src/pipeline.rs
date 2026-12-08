@@ -184,6 +184,7 @@ fn video_thread(
         return;
     };
     stats.lock().backend = dec.backend();
+    tracing::info!(backend = dec.backend(), "video decoder opened");
     let mut have_decoded = false;
     let mut waiting_for_keyframe = true;
     let mut last_output = Instant::now();
@@ -209,6 +210,7 @@ fn video_thread(
                     };
                     dec = next;
                     stats.lock().backend = dec.backend();
+                    tracing::info!(backend = dec.backend(), "video decoder reopened");
                     last_output = now;
                     last_reset = Some(now);
                     request_keyframe(&shared);
