@@ -276,6 +276,7 @@ pub struct Gamepads {
     scroll_active: bool,
     scroll_at: Instant,
     mouse_stick: (f32, f32),
+    mouse_buttons: u8,
     mouse_active: bool,
     mouse_dirty: bool,
 }
@@ -300,6 +301,7 @@ impl Gamepads {
             scroll_active: false,
             scroll_at: Instant::now(),
             mouse_stick: (0.0, 0.0),
+            mouse_buttons: 0,
             mouse_active: false,
             mouse_dirty: false,
         }
@@ -496,11 +498,33 @@ impl Gamepads {
             raw.lt = raw.lt.max(k.lt);
             raw.rt = raw.rt.max(k.rt);
         }
-        if slot == 0 && (self.mouse_active || self.mouse_dirty) {
-            raw.rx = self.mouse_stick.0;
-            raw.ry = self.mouse_stick.1;
+        if slot == 0 {
+            if self.mouse_active || self.mouse_dirty {
+                raw.rx = self.mouse_stick.0;
+                raw.ry = self.mouse_stick.1;
+            }
+            if self.mouse_buttons & 1 != 0 {
+                raw.rt = 1.0;
+            }
+            if self.mouse_buttons & 2 != 0 {
+                raw.lt = 1.0;
+            }
         }
         raw
+    }
+
+    pub fn set_mouse_buttons(&mut self, buttons: u8) {
+        if self.mouse_buttons == buttons {
+            return;
+        }
+        self.mouse_buttons = buttons;
+        self.mouse_dirty = true;
+        for pad in &mut self.pads {
+            if pad.slot == 0 {
+                pad.dirty = true;
+                pad.at = Some(Instant::now());
+            }
+        }
     }
 
     pub fn set_mouse_stick(&mut self, x: f32, y: f32) {
@@ -579,7 +603,9 @@ impl Gamepads {
                     count += 1;
                 }
             }
-            if self.mouse_active && !slots[..count].contains(&0) {
+            if (self.mouse_active || self.mouse_dirty || self.mouse_buttons != 0)
+                && !slots[..count].contains(&0)
+            {
                 slots[count] = 0;
                 ats[count] = Some(now);
                 count += 1;

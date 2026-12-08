@@ -222,12 +222,14 @@ impl Shell {
         self.mouse_captured = true;
         self.mouse_buttons = 0;
         self.mouse_samples.clear();
+        self.pads.set_mouse_buttons(0);
     }
 
     fn release_mouse(&mut self) {
         self.mouse_captured = false;
         self.mouse_buttons = 0;
         self.mouse_samples.clear();
+        self.pads.set_mouse_buttons(0);
         self.pads.set_mouse_stick(0.0, 0.0);
         if let Some(window) = &self.window {
             let _ = window.set_cursor_grab(CursorGrabMode::None);
@@ -560,14 +562,18 @@ impl ApplicationHandler<AppEvent> for Shell {
                         } else {
                             self.mouse_buttons &= !bit;
                         }
-                        self.send_mouse(MouseEvent {
-                            x: 0,
-                            y: 0,
-                            wheel_x: 0,
-                            wheel_y: 0,
-                            buttons: self.mouse_buttons,
-                            relative: 0,
-                        });
+                        if self.shared.mouse_mode() == 1 {
+                            self.pads.set_mouse_buttons(self.mouse_buttons);
+                        } else {
+                            self.send_mouse(MouseEvent {
+                                x: 0,
+                                y: 0,
+                                wheel_x: 0,
+                                wheel_y: 0,
+                                buttons: self.mouse_buttons,
+                                relative: 0,
+                            });
+                        }
                     }
                     return;
                 }
