@@ -16,7 +16,7 @@ impl PresentPref {
     pub const ALL: [PresentPref; 3] = [Self::LowLatency, Self::VSync, Self::Immediate];
     pub fn label(self) -> &'static str {
         match self {
-            Self::LowLatency => "Low latency (mailbox)",
+            Self::LowLatency => "Low latency (mailbox/relaxed)",
             Self::VSync => "V-Sync",
             Self::Immediate => "Immediate (lowest latency, may tear)",
         }

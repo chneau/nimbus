@@ -331,7 +331,9 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   / next-launch settings, while playout, presentation, forced FPS, upscaling
   and sharpening apply live.
 * Windows uses Media Foundation hardware H.264 decode in low-latency mode when
-  available, with bundled OpenH264 CPU fallback. Settings → Advanced can force
+  available, with bundled OpenH264 CPU fallback. Its Low latency preset prefers
+  Mailbox, FifoRelaxed, Immediate, then Fifo because Windows Vulkan does not
+  expose Mailbox. Settings → Advanced can force
   software decode.
   Self-update is supported only for the Linux/Steam Deck build.
 * The Steam Deck still uses FFmpeg (H.264 + VA-API only). The DMA-BUF import

@@ -201,6 +201,9 @@ fn frame_latency(pref: PresentPref) -> u32 {
 fn pick_present_mode(pref: PresentPref, available: &[wgpu::PresentMode]) -> wgpu::PresentMode {
     use wgpu::PresentMode as P;
     let wanted: &[P] = match pref {
+        PresentPref::LowLatency if cfg!(target_os = "windows") => {
+            &[P::Mailbox, P::FifoRelaxed, P::Immediate, P::Fifo]
+        }
         PresentPref::LowLatency => &[P::Mailbox, P::Fifo],
         PresentPref::VSync => &[P::Fifo],
         PresentPref::Immediate => &[P::Immediate, P::Mailbox, P::Fifo],
