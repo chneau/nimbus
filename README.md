@@ -251,7 +251,7 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 |---|---|
 | Interface scale | 90 / 100 / 110 / 125%; applies immediately, defaults to 100% for 1280×800 |
 | Reduce motion | disables spinners and scroll animation |
-| Resolution | 720p (`android`), **720p high bitrate** (`tizen`), 1080p (`windows`), **1080p high bitrate** (`tizen`), **1440p 30 Mbps** (`windows`, requires a 1440p/4K console display mode) device profiles |
+| Resolution | 720p, 1080p or 1440p, plus a **High bitrate** toggle for 720p/1080p (`tizen` versus `android`/`windows` profiles). 1440p always uses the 30 Mbps profile and requires a 1440p/4K console display mode |
 | H.264 profile | Main (default), High (experimental, falls back if the server doesn't offer it), Baseline |
 | Max bitrate | `b=AS` cap for slow connections; Unlimited by default (1440p uses a 30 Mbps cap unless overridden) |
 | Preset | Low latency (30 ms, mailbox, sharpening 0.25), Balanced (50 ms, mailbox, 0.35), Smooth (80 ms, V-Sync, 0.45) |

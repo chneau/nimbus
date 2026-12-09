@@ -813,6 +813,33 @@ fn choice_focus<T: PartialEq + Copy>(
     changed
 }
 
+fn toggle_focus(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
+    let mut changed = false;
+    let response = ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
+        ui.painter().text(
+            rect.left_center(),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(17.0),
+            Color32::from_gray(200),
+        );
+        let r = ui.add(
+            egui::Button::new(if *value { "On" } else { "Off" })
+                .selected(*value)
+                .min_size(vec2(0.0, 36.0))
+                .corner_radius(18.0),
+        );
+        focus_scroll(ui, &r);
+        if r.clicked() {
+            *value = !*value;
+            changed = true;
+        }
+    });
+    record_settings_row(ui, response.response.rect);
+    changed
+}
+
 fn settings_card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(BG_CARD)
@@ -1014,15 +1041,32 @@ impl SettingsUi {
                 RichText::new("Resolution, codec and bitrate apply on the next stream.")
                     .color(TEXT_DIM),
             );
-            let res: Vec<(Resolution, &str)> =
-                Resolution::ALL.iter().map(|r| (*r, r.label())).collect();
-            self.changed |= choice_focus(
-                ui,
-                "Resolution",
-                &mut self.settings.resolution,
-                &res,
-                self.focus_reset,
-            );
+            let res: Vec<(Resolution, &str)> = Resolution::CHOICES
+                .iter()
+                .map(|r| (*r, r.label()))
+                .collect();
+            let current = self.settings.resolution.base();
+            let mut selected = current;
+            if choice_focus(ui, "Resolution", &mut selected, &res, self.focus_reset) {
+                self.settings.resolution =
+                    selected.with_high_bitrate(self.settings.resolution.high_bitrate());
+                self.changed = true;
+            }
+            if self.settings.resolution.base() == Resolution::P1440 {
+                ui.label(
+                    RichText::new("1440p uses the 30 Mbps high-bitrate profile.").color(TEXT_DIM),
+                );
+            } else {
+                let mut high = self.settings.resolution.high_bitrate();
+                if toggle_focus(ui, "High bitrate", &mut high) {
+                    self.settings.resolution = self.settings.resolution.with_high_bitrate(high);
+                    self.changed = true;
+                }
+                ui.label(
+                    RichText::new("Higher bitrate improves detail; needs stable Wi-Fi.")
+                        .color(TEXT_DIM),
+                );
+            }
             let codecs: Vec<(CodecPreference, &str)> = CodecPreference::ALL
                 .iter()
                 .map(|c| (*c, c.label()))

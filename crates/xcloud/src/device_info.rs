@@ -24,6 +24,30 @@ impl Resolution {
         Resolution::P1080Hq,
         Resolution::P1440,
     ];
+    pub const CHOICES: [Resolution; 3] = [Resolution::P720, Resolution::P1080, Resolution::P1440];
+
+    pub fn base(self) -> Self {
+        match self {
+            Resolution::P720Hq => Resolution::P720,
+            Resolution::P1080Hq => Resolution::P1080,
+            other => other,
+        }
+    }
+
+    pub fn high_bitrate(self) -> bool {
+        matches!(
+            self,
+            Resolution::P720Hq | Resolution::P1080Hq | Resolution::P1440
+        )
+    }
+
+    pub fn with_high_bitrate(self, high: bool) -> Self {
+        match (self.base(), high) {
+            (Resolution::P720, true) => Resolution::P720Hq,
+            (Resolution::P1080, true) => Resolution::P1080Hq,
+            (base, _) => base,
+        }
+    }
 
     pub fn os_name(self) -> &'static str {
         match self {
@@ -47,7 +71,7 @@ impl Resolution {
             Resolution::P720Hq => "720p (high bitrate)",
             Resolution::P1080 => "1080p",
             Resolution::P1080Hq => "1080p (high bitrate)",
-            Resolution::P1440 => "1440p (30 Mbps)",
+            Resolution::P1440 => "1440p",
         }
     }
 
