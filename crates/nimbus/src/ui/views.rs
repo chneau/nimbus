@@ -1501,29 +1501,39 @@ fn key_overview_text(binds: &Keybinds, action: KeyAction) -> String {
     )
 }
 
-fn draw_controller_overview(ui: &mut Ui, binds: &Keybinds) {
+fn draw_controller_overview(
+    ui: &mut Ui,
+    binds: &Keybinds,
+    texture: &mut Option<egui::TextureHandle>,
+) {
+    if texture.is_none()
+        && let Ok(image) =
+            image::load_from_memory(include_bytes!("../../assets/xbox-controller.png"))
+    {
+        let image = image.to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+        *texture = Some(ui.ctx().load_texture(
+            "xbox-controller",
+            pixels,
+            egui::TextureOptions::LINEAR,
+        ));
+    }
     let width = ui.available_width().min(900.0);
-    let scale = width / 900.0;
-    let height = 365.0 * scale;
+    let height = width * 550.0 / 900.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
-    let point = |x: f32, y: f32| rect.min + vec2(x * scale, y * scale);
-    let body = Color32::from_rgb(38, 41, 40);
-    let edge = Color32::from_rgb(78, 84, 81);
-    let text = Color32::from_gray(220);
-    let dim = Color32::from_gray(155);
-    let stroke = Stroke::new(2.0 * scale, edge);
-    for (x0, y0, x1, y1, radius) in [
-        (110.0, 90.0, 790.0, 320.0, 60.0),
-        (90.0, 210.0, 270.0, 350.0, 70.0),
-        (630.0, 210.0, 810.0, 350.0, 70.0),
-    ] {
-        let bounds = egui::Rect::from_min_max(point(x0, y0), point(x1, y1));
-        let radius = egui::CornerRadius::same((radius * scale) as u8);
-        painter.rect_filled(bounds, radius, body);
-        painter.rect_stroke(bounds, radius, stroke, egui::StrokeKind::Outside);
+    if let Some(texture) = texture {
+        painter.image(
+            texture.id(),
+            rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
     }
-
+    let scale = width / 900.0;
+    let point =
+        |x: f32, y: f32| rect.min + vec2((x - 70.0) / 360.0 * width, (y - 135.0) / 220.0 * height);
     let label = |x: f32, y: f32, value: &str, color: Color32, size: f32| {
         painter.text(
             point(x, y),
@@ -1533,51 +1543,46 @@ fn draw_controller_overview(ui: &mut Ui, binds: &Keybinds) {
             color,
         );
     };
-    let key = |x: f32, y: f32, action: KeyAction| {
-        let value = key_overview_text(binds, action);
-        let width = (value.chars().count() as f32 * 5.5 * scale + 8.0 * scale).max(16.0 * scale);
-        let bounds = egui::Rect::from_center_size(point(x, y), vec2(width, 14.0 * scale));
+    let pill = |x: f32, y: f32, value: &str| {
+        let width = (value.chars().count() as f32 * 5.0 * scale + 10.0 * scale).max(18.0 * scale);
+        let bounds = egui::Rect::from_center_size(point(x, y), vec2(width, 15.0 * scale));
         painter.rect_filled(
             bounds,
             egui::CornerRadius::same((4.0 * scale) as u8),
             Color32::from_rgb(21, 23, 22),
         );
-        label(x, y, &value, dim, 9.0);
+        label(x, y, value, Color32::from_gray(215), 9.0);
     };
-    let pad = |x: f32, y: f32, w: f32, h: f32, name: &str, action: KeyAction| {
-        let bounds = egui::Rect::from_min_max(point(x, y), point(x + w, y + h));
-        let radius = egui::CornerRadius::same((8.0 * scale) as u8);
-        painter.rect_filled(bounds, radius, Color32::from_rgb(24, 27, 26));
-        painter.rect_stroke(
-            bounds,
-            radius,
-            Stroke::new(1.5 * scale, edge),
-            egui::StrokeKind::Outside,
-        );
-        let value = format!("{name}  {}", key_overview_text(binds, action));
-        label(x + w / 2.0, y + h / 2.0, &value, text, 11.0);
+    let key = |x: f32, y: f32, action: KeyAction| {
+        pill(x, y, &key_overview_text(binds, action));
     };
+    let dark = Color32::from_rgb(28, 30, 29);
+    let letter = Color32::WHITE;
+    let gray = Color32::from_gray(90);
 
-    pad(190.0, 12.0, 80.0, 22.0, "LT", KeyAction::LeftTrigger);
-    pad(630.0, 12.0, 80.0, 22.0, "RT", KeyAction::RightTrigger);
-    pad(290.0, 60.0, 90.0, 24.0, "LB", KeyAction::LeftBumper);
-    pad(520.0, 60.0, 90.0, 24.0, "RB", KeyAction::RightBumper);
+    label(177.0, 211.0, "L3", letter, 9.0);
+    label(289.0, 256.0, "R3", letter, 9.0);
+    label(323.0, 181.0, "Y", letter, 13.0);
+    label(352.0, 211.0, "B", letter, 13.0);
+    label(323.0, 241.0, "A", letter, 13.0);
+    label(293.0, 211.0, "X", letter, 13.0);
+    label(230.0, 197.0, "View", dark, 8.0);
+    label(270.0, 197.0, "Menu", dark, 8.0);
+    label(250.0, 161.0, "Xbox", dark, 8.0);
 
-    painter.circle_filled(
-        point(240.0, 165.0),
-        32.0 * scale,
-        Color32::from_rgb(24, 27, 26),
-    );
-    painter.circle_stroke(
-        point(240.0, 165.0),
-        32.0 * scale,
-        Stroke::new(1.5 * scale, edge),
-    );
-    label(240.0, 165.0, "L3", text, 12.0);
-    key(240.0, 207.0, KeyAction::LeftStick);
+    key(177.0, 235.0, KeyAction::LeftStick);
+    key(289.0, 280.0, KeyAction::RightStick);
+    key(323.0, 160.0, KeyAction::Y);
+    key(372.0, 211.0, KeyAction::B);
+    key(323.0, 264.0, KeyAction::A);
+    key(274.0, 211.0, KeyAction::X);
+    key(230.0, 225.0, KeyAction::View);
+    key(270.0, 225.0, KeyAction::Menu);
+    key(250.0, 205.0, KeyAction::Nexus);
+
     label(
-        240.0,
-        224.0,
+        177.0,
+        249.0,
         &format!(
             "{}/{}/{}/{}",
             key_overview_text(binds, KeyAction::MoveUp),
@@ -1585,85 +1590,12 @@ fn draw_controller_overview(ui: &mut Ui, binds: &Keybinds) {
             key_overview_text(binds, KeyAction::MoveDown),
             key_overview_text(binds, KeyAction::MoveRight)
         ),
-        dim,
-        10.0,
+        gray,
+        8.0,
     );
-
-    let dpad = Color32::from_rgb(24, 27, 26);
-    painter.rect_filled(
-        egui::Rect::from_min_max(point(142.0, 218.0), point(178.0, 292.0)),
-        egui::CornerRadius::same(4),
-        dpad,
-    );
-    painter.rect_filled(
-        egui::Rect::from_min_max(point(110.0, 245.0), point(210.0, 265.0)),
-        egui::CornerRadius::same(4),
-        dpad,
-    );
-    key(160.0, 202.0, KeyAction::DpadUp);
-    key(160.0, 308.0, KeyAction::DpadDown);
-    key(96.0, 255.0, KeyAction::DpadLeft);
-    key(224.0, 255.0, KeyAction::DpadRight);
-
-    let buttons = [
-        (
-            KeyAction::Y,
-            580.0,
-            130.0,
-            Color32::from_rgb(230, 200, 60),
-            "Y",
-            580.0,
-            104.0,
-        ),
-        (
-            KeyAction::X,
-            540.0,
-            165.0,
-            Color32::from_rgb(70, 150, 230),
-            "X",
-            510.0,
-            165.0,
-        ),
-        (
-            KeyAction::B,
-            620.0,
-            165.0,
-            Color32::from_rgb(220, 80, 70),
-            "B",
-            650.0,
-            165.0,
-        ),
-        (
-            KeyAction::A,
-            580.0,
-            200.0,
-            Color32::from_rgb(90, 190, 95),
-            "A",
-            580.0,
-            224.0,
-        ),
-    ];
-    for (action, x, y, color, name, key_x, key_y) in buttons {
-        painter.circle_filled(point(x, y), 18.0 * scale, color);
-        label(x, y, name, Color32::from_rgb(18, 20, 19), 14.0);
-        key(key_x, key_y, action);
-    }
-
-    painter.circle_filled(
-        point(680.0, 260.0),
-        31.0 * scale,
-        Color32::from_rgb(24, 27, 26),
-    );
-    painter.circle_stroke(
-        point(680.0, 260.0),
-        31.0 * scale,
-        Stroke::new(1.5 * scale, edge),
-    );
-    label(680.0, 260.0, "R3", text, 12.0);
-    key(680.0, 302.0, KeyAction::RightStick);
     label(
-        680.0,
-        318.0,
+        289.0,
+        294.0,
         &format!(
             "{}/{}/{}/{}",
             key_overview_text(binds, KeyAction::RightStickUp),
@@ -1671,24 +1603,33 @@ fn draw_controller_overview(ui: &mut Ui, binds: &Keybinds) {
             key_overview_text(binds, KeyAction::RightStickDown),
             key_overview_text(binds, KeyAction::RightStickRight)
         ),
-        dim,
-        10.0,
+        gray,
+        8.0,
     );
-
-    for (x, name, action) in [
-        (400.0, "View", KeyAction::View),
-        (460.0, "Menu", KeyAction::Menu),
-        (520.0, "Xbox", KeyAction::Nexus),
-    ] {
-        painter.circle_filled(point(x, 255.0), 12.0 * scale, Color32::from_rgb(24, 27, 26));
-        painter.circle_stroke(
-            point(x, 255.0),
-            12.0 * scale,
-            Stroke::new(1.0 * scale, edge),
-        );
-        label(x, 255.0, name, dim, 9.0);
-        key(x, 281.0, action);
-    }
+    key(213.0, 242.0, KeyAction::DpadUp);
+    key(213.0, 282.0, KeyAction::DpadDown);
+    key(190.0, 259.0, KeyAction::DpadLeft);
+    key(237.0, 259.0, KeyAction::DpadRight);
+    pill(
+        150.0,
+        150.0,
+        &format!("LT {}", key_overview_text(binds, KeyAction::LeftTrigger)),
+    );
+    pill(
+        350.0,
+        150.0,
+        &format!("RT {}", key_overview_text(binds, KeyAction::RightTrigger)),
+    );
+    pill(
+        190.0,
+        166.0,
+        &format!("LB {}", key_overview_text(binds, KeyAction::LeftBumper)),
+    );
+    pill(
+        310.0,
+        166.0,
+        &format!("RB {}", key_overview_text(binds, KeyAction::RightBumper)),
+    );
 }
 
 fn keys(app: &mut App, ui: &mut Ui) {
@@ -1708,9 +1649,12 @@ fn keys(app: &mut App, ui: &mut Ui) {
                 )
                 .color(TEXT_DIM),
             );
+            let binds = app.settings.keybinds.clone();
+            let mut texture = app.controller_tex.take();
             settings_card(ui, "Controller", |ui| {
-                draw_controller_overview(ui, &app.settings.keybinds);
+                draw_controller_overview(ui, &binds, &mut texture);
             });
+            app.controller_tex = texture;
             settings_card(ui, "Keyboard bindings", |ui| {
                 for action in KeyAction::ALL {
                     let capture_here = app.key_capture == Some(action);

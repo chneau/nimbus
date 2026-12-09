@@ -314,6 +314,7 @@ pub struct App {
     pub focus_follow_frames: u8,
     pub ui_scroll: egui::Vec2,
     pub key_capture: Option<KeyAction>,
+    pub controller_tex: Option<egui::TextureHandle>,
 }
 
 impl App {
@@ -399,6 +400,7 @@ impl App {
             focus_follow_frames: 0,
             ui_scroll: egui::Vec2::ZERO,
             key_capture: None,
+            controller_tex: None,
         };
         app.tab = match std::env::var("NIMBUS_TAB").as_deref() {
             Ok("cloud") => Tab::Cloud,
