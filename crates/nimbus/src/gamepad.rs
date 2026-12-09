@@ -1,22 +1,44 @@
 #[cfg(not(target_os = "android"))]
 use std::collections::HashSet;
+#[cfg(not(target_os = "android"))]
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
+use crossbeam_channel::{Receiver, Sender};
+#[cfg(not(target_os = "android"))]
+use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Replay, Ticks};
 #[cfg(not(target_os = "android"))]
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs, GilrsBuilder};
 use winit::event_loop::EventLoopProxy;
 use winit::keyboard::KeyCode;
-use xcloud::protocol::input::{GamepadState, button, stick, trigger};
+use xcloud::protocol::input::{GamepadState, Vibration, button, stick, trigger};
 use xcloud::stream::Command;
 
 use crate::shared::{AppEvent, NavAction, Shared, UiMsg};
 
 const MAX_SLOTS: u8 = 4;
+#[cfg(not(target_os = "android"))]
+const SLOTS: usize = MAX_SLOTS as usize;
+#[cfg(not(target_os = "android"))]
+const RUMBLE_POLL: Duration = Duration::from_millis(16);
 const NAV_REPEAT_DELAY: Duration = Duration::from_millis(400);
 const NAV_REPEAT_RATE: Duration = Duration::from_millis(110);
 const STICK_NAV_THRESHOLD: f32 = 0.6;
 const SCROLL_SPEED: f32 = 1200.0;
 const SCROLL_TICK: Duration = Duration::from_millis(16);
+
+#[cfg(not(target_os = "android"))]
+#[derive(Debug, Clone, Copy)]
+struct RumbleCommand {
+    slot: u8,
+    left: u8,
+    right: u8,
+    duration_ms: u16,
+}
+
+#[cfg(not(target_os = "android"))]
+static RUMBLE: OnceLock<Sender<RumbleCommand>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub struct PadEvent {
@@ -139,11 +161,9 @@ fn send_pad(proxy: &EventLoopProxy<AppEvent>, at: Instant, kind: PadEventKind) -
 
 #[cfg(not(target_os = "android"))]
 fn reader(proxy: EventLoopProxy<AppEvent>) {
-    let mut gilrs = match GilrsBuilder::new()
-        .with_default_filters(false)
-        .with_force_feedback(false)
-        .build()
-    {
+    let (rumble_tx, rumble_rx) = crossbeam_channel::bounded::<RumbleCommand>(64);
+    let _ = RUMBLE.set(rumble_tx);
+    let mut gilrs = match GilrsBuilder::new().with_default_filters(false).build() {
         Ok(g) => g,
         Err(e) => {
             tracing::warn!("controllers unavailable: {e}");
@@ -152,18 +172,22 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
     };
     let ignore = IgnoreList::from_env();
     let mut ignored: HashSet<usize> = HashSet::new();
+    let mut slots = [None; SLOTS];
+    let mut effects: Vec<(GamepadId, Instant, Effect)> = Vec::new();
 
     let initial: Vec<GamepadId> = gilrs.gamepads().map(|(id, _)| id).collect();
     for id in initial {
-        if let Some(kind) = connect(&gilrs, id, &ignore, &mut ignored)
-            && !send_pad(&proxy, Instant::now(), kind)
-        {
-            return;
+        if let Some(kind) = connect(&gilrs, id, &ignore, &mut ignored) {
+            assign_slot(&mut slots, id);
+            if !send_pad(&proxy, Instant::now(), kind) {
+                return;
+            }
         }
     }
 
     loop {
-        let Some(ev) = gilrs.next_event_blocking(None) else {
+        service_rumble(&mut gilrs, &rumble_rx, &slots, &mut effects);
+        let Some(ev) = gilrs.next_event_blocking(Some(RUMBLE_POLL)) else {
             continue;
         };
         let at = Instant::now();
@@ -173,10 +197,14 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
         let send = |kind| send_pad(&proxy, at, kind);
         let changed = match ev.event {
             EventType::Connected => match connect(&gilrs, ev.id, &ignore, &mut ignored) {
-                Some(kind) => send(kind),
+                Some(kind) => {
+                    assign_slot(&mut slots, ev.id);
+                    send(kind)
+                }
                 None => true,
             },
             EventType::Disconnected => {
+                release_slot(&mut slots, ev.id);
                 if ignored.remove(&id) {
                     true
                 } else {
@@ -211,6 +239,82 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
         };
         if !changed {
             return;
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn assign_slot(slots: &mut [Option<GamepadId>; SLOTS], id: GamepadId) {
+    if let Some(slot) = slots.iter_mut().find(|slot| slot.is_none()) {
+        *slot = Some(id);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn release_slot(slots: &mut [Option<GamepadId>; SLOTS], id: GamepadId) {
+    if let Some(slot) = slots.iter_mut().find(|slot| **slot == Some(id)) {
+        *slot = None;
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn rumble_magnitude(value: u8) -> u16 {
+    u16::try_from(u32::from(value) * 65_535 / 100).unwrap_or(u16::MAX)
+}
+
+#[cfg(not(target_os = "android"))]
+fn service_rumble(
+    gilrs: &mut Gilrs,
+    rx: &Receiver<RumbleCommand>,
+    slots: &[Option<GamepadId>; SLOTS],
+    effects: &mut Vec<(GamepadId, Instant, Effect)>,
+) {
+    let now = Instant::now();
+    effects.retain(|(_, until, _)| *until > now);
+    while let Ok(command) = rx.try_recv() {
+        let Some(id) = slots.get(usize::from(command.slot)).copied().flatten() else {
+            continue;
+        };
+        effects.retain(|(effect_id, _, _)| *effect_id != id);
+        if command.left == 0 && command.right == 0 {
+            continue;
+        }
+        if !gilrs.gamepad(id).is_ff_supported() {
+            continue;
+        }
+        let duration_ms = u32::from(command.duration_ms).clamp(20, 10_000);
+        let ticks = Ticks::from_ms(duration_ms);
+        let effect = EffectBuilder::new()
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Strong {
+                    magnitude: rumble_magnitude(command.left),
+                },
+                scheduling: Replay {
+                    play_for: ticks,
+                    ..Default::default()
+                },
+                envelope: Default::default(),
+            })
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Weak {
+                    magnitude: rumble_magnitude(command.right),
+                },
+                scheduling: Replay {
+                    play_for: ticks,
+                    ..Default::default()
+                },
+                envelope: Default::default(),
+            })
+            .gamepads(&[id])
+            .finish(gilrs);
+        if let Ok(effect) = effect
+            && effect.play().is_ok()
+        {
+            effects.push((
+                id,
+                now + Duration::from_millis(u64::from(duration_ms) + 20),
+                effect,
+            ));
         }
     }
 }
@@ -288,6 +392,18 @@ impl Default for Gamepads {
 }
 
 impl Gamepads {
+    pub fn rumble(_vibration: &Vibration) {
+        #[cfg(not(target_os = "android"))]
+        if let Some(tx) = RUMBLE.get() {
+            let _ = tx.try_send(RumbleCommand {
+                slot: _vibration.gamepad_index,
+                left: _vibration.left_motor,
+                right: _vibration.right_motor,
+                duration_ms: _vibration.duration_ms,
+            });
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             pads: Vec::new(),

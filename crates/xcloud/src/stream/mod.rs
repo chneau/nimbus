@@ -10,7 +10,7 @@ use crossbeam_channel::{RecvTimeoutError, Sender};
 
 pub use session::{CodecPreference, SessionProgress, StreamConfig, StreamSession, start_stream};
 
-use crate::protocol::input::{FrameMetadata, GamepadState, KeyEvent, MouseEvent};
+use crate::protocol::input::{FrameMetadata, GamepadState, KeyEvent, MouseEvent, Vibration};
 use crate::protocol::messages::Dialog;
 
 #[derive(Clone)]
@@ -61,6 +61,7 @@ pub enum StreamEvent {
     Ready,
     Disconnected(String),
     VideoSize { width: u32, height: u32 },
+    Rumble(Vibration),
     Dialog(Dialog),
     TitleInfo(serde_json::Value),
     Stats(NetworkStats),

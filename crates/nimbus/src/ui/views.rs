@@ -1165,6 +1165,15 @@ impl SettingsUi {
                 self.settings.mouse_sensitivity = sensitivity as f32 / 100.0;
                 self.changed = true;
             }
+            #[cfg(not(any(target_os = "android", target_os = "macos")))]
+            {
+                self.changed |= choice(
+                    ui,
+                    "Controller rumble",
+                    &mut self.settings.rumble,
+                    &[(true, "On"), (false, "Off")],
+                );
+            }
             self.changed |= slider_u32(
                 ui,
                 "Audio buffer",
@@ -1173,6 +1182,15 @@ impl SettingsUi {
                 5,
                 " ms",
                 "Larger buffers survive jitter better but delay audio.",
+            );
+            self.changed |= slider_u32(
+                ui,
+                "Audio delay",
+                &mut self.settings.audio_offset_ms,
+                0..=200,
+                5,
+                " ms",
+                "Delay audio to correct lip-sync. Applies on the next stream.",
             );
         });
     }
@@ -1921,6 +1939,9 @@ fn streaming(app: &mut App, ui: &mut Ui) {
                             if big_button(ui, "Settings").clicked() {
                                 action = Some("settings");
                             }
+                            if big_button(ui, "Save stream profile").clicked() {
+                                action = Some("saveprofile");
+                            }
                             if big_button(ui, "Xbox button").clicked() {
                                 action = Some("nexus");
                             }
@@ -2037,6 +2058,7 @@ fn streaming(app: &mut App, ui: &mut Ui) {
             }
             app.request_focus_reset = true;
         }
+        Some("saveprofile") => app.save_stream_profile(),
         Some("stats") => app.settings.show_stats = !app.settings.show_stats,
         Some("fullscreen") => {
             let _ = app.main_tx.send(MainMsg::ToggleFullscreen);
@@ -2067,6 +2089,7 @@ fn stats_overlay(app: &App, ctx: &egui::Context) {
             "{}x{} · presented {:.0} fps · stream {:.0} fps   {}",
             d.width, d.height, s.fps, d.stream_fps, backend
         ),
+        format!("codec {}", crate::ui::app::profiles_label(&s.h264_profiles)),
         format!("latency {:>5.1} ms", s.latency_ms),
         format!(
             "  queue {:.1} · decode {:.1} · render {:.1} (surface {:.1}) · present {:.1}",

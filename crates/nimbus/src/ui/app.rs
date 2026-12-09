@@ -16,9 +16,11 @@ use xcloud::stream::{
 };
 
 use crate::doctor;
+use crate::gamepad::Gamepads;
 use crate::pipeline::{
     AudioPipeline, AudioStatsSnapshot, DecodeStats, DecodedPicture, VideoPipeline,
 };
+use crate::profiles::{ProfileStore, StreamProfile};
 use crate::settings::{Paths, Settings};
 use crate::shared::{MainMsg, MainTx, NavAction, Shared};
 use crate::ui::images::Images;
@@ -256,6 +258,8 @@ pub struct ActiveStream {
     pub first_frame: Option<Instant>,
     pub server_video_size: Option<(u32, u32)>,
     pub title_info: Option<String>,
+    pub profile_key: Option<String>,
+    pub h264_profiles: Vec<(u8, u32)>,
 }
 
 pub struct App {
@@ -263,6 +267,8 @@ pub struct App {
     http: reqwest::Client,
     pub paths: Paths,
     pub settings: Settings,
+    pub profiles: ProfileStore,
+    settings_before_profile: Option<Settings>,
     pub shared: Arc<Shared>,
     pub main_tx: MainTx,
     backend_tx: Sender<Backend>,
@@ -328,6 +334,7 @@ impl App {
             settings.mouse_mode as u32,
             settings.mouse_sensitivity,
         );
+        let profiles = ProfileStore::load(&paths.profiles());
         let (backend_tx, backend_rx) = unbounded();
         let images = Images::new(
             rt.handle().clone(),
@@ -340,6 +347,8 @@ impl App {
             http,
             paths,
             settings,
+            profiles,
+            settings_before_profile: None,
             shared,
             main_tx,
             backend_tx,
@@ -730,7 +739,21 @@ impl App {
         let (video_tx, video_rx) = xcloud::stream::video_channel(VIDEO_QUEUE_CAPACITY);
         let (audio_tx, audio_rx) = bounded(64);
         let (events_tx, events_rx) = unbounded();
-        let (video_width, video_height) = self.settings.resolution.dimensions();
+        let profile_key = match &target {
+            StreamTarget::Home { server_id, .. } => Some(ProfileStore::console_key(server_id)),
+            StreamTarget::Cloud { title_id, .. } => Some(ProfileStore::title_key(title_id)),
+        };
+        if let Some(profile) = profile_key
+            .as_deref()
+            .and_then(|key| self.profiles.get(key))
+        {
+            if self.settings_before_profile.is_none() {
+                self.settings_before_profile = Some(self.settings.clone());
+            }
+            profile.merge_into(&mut self.settings);
+        }
+        let stream_settings = self.settings.clone();
+        let (video_width, video_height) = stream_settings.resolution.dimensions();
         let video = VideoPipeline::spawn(
             video_rx,
             self.shared.clone(),
@@ -740,23 +763,30 @@ impl App {
             video_width,
             video_height,
         );
-        let audio =
-            AudioPipeline::spawn(audio_rx, self.settings.audio_buffer_ms, events_tx.clone());
+        let audio = AudioPipeline::spawn(
+            audio_rx,
+            stream_settings.audio_buffer_ms,
+            stream_settings.audio_offset_ms,
+            events_tx.clone(),
+        );
         let sinks = StreamSinks {
             video: video_tx,
             audio: audio_tx,
             events: events_tx,
         };
+        self.shared.set_present_fps(stream_settings.present_fps);
+        self.settings.present = stream_settings.present;
+        self.settings.present_fps = stream_settings.present_fps;
         let cfg = StreamConfig {
-            resolution: self.settings.resolution,
+            resolution: stream_settings.resolution,
             codec: self.settings.codec,
-            max_video_kbps: (self.settings.max_bitrate_mbps > 0)
-                .then_some(self.settings.max_bitrate_mbps * 1000),
+            max_video_kbps: (stream_settings.max_bitrate_mbps > 0)
+                .then_some(stream_settings.max_bitrate_mbps * 1000),
             locale: self.settings.locale.clone(),
             playout_ms: std::env::var("NIMBUS_PLAYOUT_MS")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(self.settings.playout_ms)
+                .unwrap_or(stream_settings.playout_ms)
                 .min(500),
         };
         let created: Arc<Mutex<Option<(GssvApi, SessionInfo)>>> = Arc::default();
@@ -767,7 +797,7 @@ impl App {
         let account = self.account.clone();
         let mock = self.mock.clone();
         let home_base = self.home_base.clone();
-        let settings = self.settings.clone();
+        let settings = stream_settings.clone();
         let cloud_base = match &self.cloud {
             Load::Loaded(c) => Some(c.base_uri.clone()),
             _ => None,
@@ -894,6 +924,8 @@ impl App {
             first_frame: None,
             server_video_size: None,
             title_info: None,
+            profile_key: profile_key.clone(),
+            h264_profiles: Vec::new(),
         });
         self.screen = Screen::Connecting(Connecting {
             name: target.name().to_owned(),
@@ -912,6 +944,9 @@ impl App {
     }
 
     fn stop_active_stream(&mut self, mut s: ActiveStream) {
+        if let Some(settings) = self.settings_before_profile.take() {
+            self.settings = settings;
+        }
         *self.shared.stream.lock() = None;
         self.shared
             .menu_open
@@ -1288,6 +1323,33 @@ impl App {
         }
     }
 
+    pub fn save_stream_profile(&mut self) {
+        let Some(key) = self.stream.as_ref().and_then(|s| s.profile_key.clone()) else {
+            self.toast("No active stream profile.");
+            return;
+        };
+        let profile = StreamProfile {
+            resolution: self.settings.resolution,
+            max_bitrate_mbps: self.settings.max_bitrate_mbps,
+            present: self.settings.present,
+            present_fps: self.settings.present_fps,
+            audio_buffer_ms: self.settings.audio_buffer_ms,
+            audio_offset_ms: self.settings.audio_offset_ms,
+            playout_ms: self.settings.playout_ms,
+        };
+        if !self.profiles.set(&key, profile) {
+            self.toast("Profile limit reached; remove a profile first.");
+            return;
+        }
+        match self.profiles.save(&self.paths.profiles()) {
+            Ok(()) => self.toast("Stream profile saved."),
+            Err(error) => {
+                tracing::warn!(%error, "cannot save stream profile");
+                self.toast("Could not save stream profile.");
+            }
+        }
+    }
+
     pub fn close_stream_settings(&mut self) {
         if let Some(s) = self.stream.as_mut() {
             s.settings_open = false;
@@ -1442,11 +1504,32 @@ impl App {
         let settings = self.settings.clone();
         let renderer = self.renderer_info.clone();
         let pads = self.gamepads.clone();
+        let stream = self
+            .stream
+            .as_ref()
+            .map(|s| {
+                format!(
+                    "codec: {}\npresented_fps: {:.0}\nstream_fps: {:.1}\nlatency_ms: {:.1}\nqueue_ms: {:.1}\ndecode_ms: {:.1}\nrender_ms: {:.1}\npresent_wait_ms: {:.1}\nbackend: {}\nzero_copy: {}\nprofiles: {}",
+                    codec_label(&s.h264_profiles),
+                    s.fps,
+                    s.decode.stream_fps,
+                    s.latency_ms,
+                    s.queue_ms,
+                    s.decode.decode_ms_avg,
+                    s.render_ms,
+                    s.present_wait_ms,
+                    s.decode.backend,
+                    s.decode.zero_copy,
+                    profiles_label(&s.h264_profiles),
+                )
+            })
+            .unwrap_or_else(|| "none".into());
         let tx = self.backend_tx.clone();
         let wake = self.images.waker();
         self.rt.spawn_blocking(move || {
-            let result = crate::diagnostics::export_bundle(&paths, &settings, &renderer, &pads)
-                .map_err(|e| e.to_string());
+            let result =
+                crate::diagnostics::export_bundle(&paths, &settings, &renderer, &pads, &stream)
+                    .map_err(|e| e.to_string());
             if tx.send(Backend::Diagnostics(result)).is_err() {
                 tracing::warn!("diagnostics result dropped");
             }
@@ -1672,6 +1755,7 @@ impl App {
                             for (slot, _) in self.gamepads.iter().filter(|(s, _)| *s != 0) {
                                 session.handle.send(Command::GamepadConnected(*slot, true));
                             }
+                            s.h264_profiles = session.h264_profiles.clone();
                             s.session = Some(session);
                         }
                         self.screen = Screen::Streaming;
@@ -1710,6 +1794,11 @@ impl App {
                 StreamEvent::Disconnected(reason) => disconnect = Some(reason),
                 StreamEvent::VideoSize { width, height } => {
                     s.server_video_size = Some((width, height))
+                }
+                StreamEvent::Rumble(vibration) => {
+                    if self.settings.rumble {
+                        Gamepads::rumble(&vibration);
+                    }
                 }
                 StreamEvent::Dialog(d) => {
                     s.dialog = Some(d);
@@ -1800,6 +1889,45 @@ impl Drop for App {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn profile_name(profile: u32) -> &'static str {
+    match (profile >> 16) & 0xff {
+        0x64 => "High",
+        0x4d => "Main",
+        0x42 => {
+            if (profile >> 8) & 0x40 != 0 {
+                "Constrained Baseline"
+            } else {
+                "Baseline"
+            }
+        }
+        _ => "H.264",
+    }
+}
+
+pub(crate) fn profiles_label(profiles: &[(u8, u32)]) -> String {
+    if profiles.is_empty() {
+        return "unknown".into();
+    }
+    profiles
+        .iter()
+        .map(|(pt, profile)| {
+            let level = profile & 0xff;
+            format!(
+                "{} {} (pt {pt})",
+                profile_name(*profile),
+                format_args!("L{}.{}", level / 10, level % 10)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(crate) fn codec_label(profiles: &[(u8, u32)]) -> &'static str {
+    profiles
+        .first()
+        .map_or("unknown", |(_, profile)| profile_name(*profile))
 }
 
 #[cfg(test)]

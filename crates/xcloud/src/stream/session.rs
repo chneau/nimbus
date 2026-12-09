@@ -84,6 +84,7 @@ pub enum SessionProgress {
 pub struct StreamSession {
     pub handle: StreamHandle,
     pub info: SessionInfo,
+    pub h264_profiles: Vec<(u8, u32)>,
     api: GssvApi,
     keepalive: tokio::task::JoinHandle<()>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -156,6 +157,30 @@ fn build_rtc(cfg: &StreamConfig) -> Rtc {
         }
     }
     builder.build(Instant::now())
+}
+
+fn parse_h264_profiles(sdp: &str) -> Vec<(u8, u32)> {
+    let mut profiles = Vec::new();
+    for line in sdp.split("\r\n") {
+        let Some(rest) = line.strip_prefix("a=fmtp:") else {
+            continue;
+        };
+        let Some((payload, parameters)) = rest.split_once(' ') else {
+            continue;
+        };
+        let Ok(payload) = payload.parse::<u8>() else {
+            continue;
+        };
+        for parameter in parameters.split(';') {
+            let Some(value) = parameter.trim().strip_prefix("profile-level-id=") else {
+                continue;
+            };
+            if let Ok(profile) = u32::from_str_radix(value.trim(), 16) {
+                profiles.push((payload, profile));
+            }
+        }
+    }
+    profiles
 }
 
 pub(crate) fn apply_video_bitrate(sdp: &str, kbps: u32) -> String {
@@ -366,6 +391,8 @@ pub async fn start_stream(
     }
     let answer_sdp = exchange.sdp;
     let input_version = exchange.input_version.unwrap_or(9);
+    let h264_profiles = parse_h264_profiles(&answer_sdp);
+    tracing::info!(?h264_profiles, "H.264 profiles in answer");
     tracing::debug!(bytes = answer_sdp.len(), "remote answer received");
     let answer = SdpAnswer::from_sdp_string(&answer_sdp)
         .map_err(|e| Error::Rtc(format!("bad SDP answer: {e}")))?;
@@ -487,6 +514,7 @@ pub async fn start_stream(
     Ok(StreamSession {
         handle,
         info,
+        h264_profiles,
         api,
         keepalive,
         thread: Some(thread),

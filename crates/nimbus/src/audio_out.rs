@@ -152,7 +152,12 @@ pub struct AudioOut {
 }
 
 impl AudioOut {
-    pub fn open(input_rate: u32, buffer_ms: u32, stats: Arc<AudioStats>) -> Result<Self> {
+    pub fn open(
+        input_rate: u32,
+        buffer_ms: u32,
+        delay_ms: u32,
+        stats: Arc<AudioStats>,
+    ) -> Result<Self> {
         let host = cpal::default_host();
         let device = host
             .default_output_device()
@@ -181,12 +186,18 @@ impl AudioOut {
         };
 
         let per_ms = rate as usize * 2 / 1000;
-        let target = buffer_ms.max(10) as usize * per_ms;
+        let delay_ms = delay_ms.min(200);
+        let base_ms = buffer_ms.max(10);
+        let target_ms = base_ms.saturating_add(delay_ms);
+        let target = target_ms as usize * per_ms;
+        let delay_samples = delay_ms as usize * per_ms;
+        let mut samples = VecDeque::with_capacity(target * 4);
+        samples.resize(delay_samples, 0.0);
         let jitter = Arc::new(Mutex::new(Jitter {
-            samples: VecDeque::with_capacity(target * 4),
+            samples,
             playing: false,
             starving: false,
-            prime: target / 2,
+            prime: base_ms as usize * per_ms / 2 + delay_samples,
             target,
             per_ms,
             last: [0.0; 2],
@@ -219,11 +230,12 @@ impl AudioOut {
             channels,
             ?format,
             buffer = ?config.buffer_size,
-            target_ms = buffer_ms,
+            target_ms,
+            delay_ms,
             resampled = rate != input_rate,
             "audio output opened"
         );
-        stats.opened(input_rate, rate, buffer_ms, rate != input_rate);
+        stats.opened(input_rate, rate, target_ms, rate != input_rate);
         Ok(Self {
             _stream: stream,
             jitter,

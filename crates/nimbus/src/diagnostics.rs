@@ -171,6 +171,7 @@ pub fn export_bundle(
     settings: &Settings,
     renderer: &str,
     gamepads: &[(u8, String)],
+    stream: &str,
 ) -> io::Result<PathBuf> {
     let dir = paths.diagnostics();
     fs::create_dir_all(&dir)?;
@@ -185,7 +186,7 @@ pub fn export_bundle(
         .collect::<Vec<_>>()
         .join("\n");
     let bundle = format!(
-        "Nimbus diagnostics\nversion: {VERSION}\nbuild: {BUILD_TAG}\ncommit: {BUILD_COMMIT}\nplatform: {} {}\nrenderer: {renderer}\ncontrollers: {}\n\nsettings.json\n{settings}\n\nlog\n{log}\n",
+        "Nimbus diagnostics\nversion: {VERSION}\nbuild: {BUILD_TAG}\ncommit: {BUILD_COMMIT}\nplatform: {} {}\nrenderer: {renderer}\ncontrollers: {}\n\nstream\n{stream}\n\nsettings.json\n{settings}\n\nlog\n{log}\n",
         std::env::consts::OS,
         std::env::consts::ARCH,
         if pads.is_empty() { "none".into() } else { pads }

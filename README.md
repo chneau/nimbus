@@ -98,8 +98,13 @@ depending on vsync phase. The stats overlay (F1) shows the live breakdown
   focus navigation scrolls the focused item back into view. Big targets, no
   combo boxes.
 * In-stream menu (**View + Menu**, or Esc): resume, **Xbox button** (the
-  Steam Deck has no usable guide button), stats, fullscreen, request keyframe,
-  disconnect.
+  Steam Deck has no usable guide button), settings, save stream profile,
+  stats, fullscreen, request keyframe, disconnect.
+* Controller rumble on Linux and Windows; vibrations from the stream drive the
+  gamepad's force feedback. macOS and Android have no rumble backend.
+* Per-console and per-title stream profiles: save resolution, bitrate,
+  presentation, forced FPS, audio and playout settings for the current target
+  from the in-stream menu; they apply automatically on the next stream.
 * Keyboard fallback when no controller is connected (Greenlight layout:
   Enter=A, Backspace=B, X, Y, arrows=D-pad, WASD=left stick, `[`/`]`=bumpers,
   `-`/`=`=triggers, M=Menu, V=View, N=Nexus).
@@ -111,6 +116,10 @@ depending on vsync phase. The stats overlay (F1) shows the live breakdown
   Esc or opening the in-stream menu releases capture.
 * **Forced presentation FPS** (Off/24/30/40/60): caps presentation independently
   of decode; useful for a 30 fps target on a 60 fps stream.
+* **Audio delay** setting for manual lip-sync correction, plus the existing
+  underrun/overrun counters.
+* F1 stats and diagnostics show the **negotiated H.264 profiles** from the SDP
+  answer, decoder backend and queue/present/input latency.
 * Hotkeys: **F1** stats, **F11** fullscreen, **Esc/F10** menu.
 
 ## Getting started
@@ -322,10 +331,15 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   administrator password.
 * Settings → About & updates shows the build tag and commit. Manual checks read GitHub releases for `v0.1.0-deck.N`, verify `SHA256SUMS`, and only replace `~/Applications/nimbus` after explicit confirmation; the running stream is never restarted. Arriving builds take effect at the next launch. Release notes open in the browser.
 * Not implemented yet: voice chat (microphone), touch controls, native
-  mouse & keyboard input for xCloud titles, multiple accounts.
-* No rumble: the controller library (gilrs) can't drive it on macOS.
-  Controllers are read through IOKit HID (Mac) / evdev (Deck) with the SDL
-  GameControllerDB mappings (Xbox, DualShock 4, DualSense, Switch Pro, …).
+  mouse & keyboard input for xCloud titles, multiple accounts, HDR, adaptive
+  live bitrate/resolution changes, and native gyro/touchpad remapping.
+  Adaptive bitrate would require WebRTC renegotiation because xCloud has no
+  live bitrate command; HDR is not advertised in the SDP/device capabilities.
+  Gyro and touchpads are exposed through Steam Input, not gilrs.
+* Rumble is unavailable on macOS and Android because those backends do not
+  expose force feedback. Controllers are read through IOKit HID (Mac) / evdev
+  (Deck) with the SDL GameControllerDB mappings (Xbox, DualShock 4, DualSense,
+  Switch Pro, …).
 * The Settings screen shows an active `NIMBUS_PLAYOUT_MS` override. Advanced
   options are grouped separately; zero-copy and start-fullscreen are next-stream
   / next-launch settings, while playout, presentation, forced FPS, upscaling

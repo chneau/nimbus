@@ -1061,6 +1061,9 @@ impl Driver {
                                 .events
                                 .send(StreamEvent::VideoSize { width, height });
                         }
+                        Some(ServerInput::Vibration(vibration)) => {
+                            let _ = self.sinks.events.send(StreamEvent::Rumble(vibration));
+                        }
                         None => {}
                     }
                 }

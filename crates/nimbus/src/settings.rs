@@ -99,6 +99,8 @@ pub struct Settings {
     pub start_fullscreen: bool,
     pub deadzone: f32,
     pub audio_buffer_ms: u32,
+    pub audio_offset_ms: u32,
+    pub rumble: bool,
     pub keyboard_mouse: bool,
     pub keyboard_native: bool,
     pub mouse_mode: MouseMode,
@@ -133,6 +135,8 @@ impl Default for Settings {
             start_fullscreen: false,
             deadzone: 0.08,
             audio_buffer_ms: 40,
+            audio_offset_ms: 0,
+            rumble: true,
             keyboard_mouse: false,
             keyboard_native: false,
             mouse_mode: MouseMode::RightStick,
@@ -200,6 +204,7 @@ impl Settings {
         self.playout_ms = self.playout_ms.min(150);
         self.max_bitrate_mbps = self.max_bitrate_mbps.min(200_000);
         self.audio_buffer_ms = self.audio_buffer_ms.clamp(10, 200);
+        self.audio_offset_ms = self.audio_offset_ms.min(200);
         self.mouse_sensitivity = self.mouse_sensitivity.clamp(0.1, 5.0);
         self.deadzone = self.deadzone.clamp(0.0, 0.5);
         self.sharpness = self.sharpness.clamp(0.0, 1.0);
@@ -295,5 +300,9 @@ impl Paths {
 
     pub fn diagnostics(&self) -> PathBuf {
         self.config_dir.join("diagnostics")
+    }
+
+    pub fn profiles(&self) -> PathBuf {
+        self.config_dir.join("profiles.json")
     }
 }

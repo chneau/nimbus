@@ -362,6 +362,7 @@ impl AudioPipeline {
     pub fn spawn(
         rx: Receiver<EncodedAudioPacket>,
         buffer_ms: u32,
+        delay_ms: u32,
         events: Sender<StreamEvent>,
     ) -> Self {
         let stats = Arc::new(AudioStats::default());
@@ -370,7 +371,7 @@ impl AudioPipeline {
             .name("audio".into())
             .spawn(move || {
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    audio_thread(rx, buffer_ms, thread_stats)
+                    audio_thread(rx, buffer_ms, delay_ms, thread_stats)
                 }));
                 if let Err(payload) = outcome {
                     let message = crate::diagnostics::panic_payload(&payload);
@@ -403,7 +404,12 @@ impl AudioPipeline {
     }
 }
 
-fn audio_thread(rx: Receiver<EncodedAudioPacket>, buffer_ms: u32, stats: Arc<AudioStats>) {
+fn audio_thread(
+    rx: Receiver<EncodedAudioPacket>,
+    buffer_ms: u32,
+    delay_ms: u32,
+    stats: Arc<AudioStats>,
+) {
     debug_assert_eq!(CHANNELS, 2);
     let mut dec = match OpusDecoder::new() {
         Ok(d) => d,
@@ -438,7 +444,7 @@ fn audio_thread(rx: Receiver<EncodedAudioPacket>, buffer_ms: u32, stats: Arc<Aud
             retry_at = Instant::now() + Duration::from_millis(500);
         }
         if out.is_none() && Instant::now() >= retry_at {
-            match AudioOut::open(SAMPLE_RATE, buffer_ms, stats.clone()) {
+            match AudioOut::open(SAMPLE_RATE, buffer_ms, delay_ms, stats.clone()) {
                 Ok(o) => out = Some(o),
                 Err(e) => {
                     stats.open_failed();

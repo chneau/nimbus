@@ -5,6 +5,7 @@ pub mod diagnostics;
 pub mod doctor;
 pub mod gamepad;
 pub mod pipeline;
+pub mod profiles;
 pub mod render;
 pub mod settings;
 pub mod shared;
