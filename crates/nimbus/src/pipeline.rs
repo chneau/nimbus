@@ -186,6 +186,10 @@ fn video_thread(
     stats.lock().backend = dec.backend();
     tracing::info!(backend = dec.backend(), "video decoder opened");
     let mut have_decoded = false;
+    let mut first_error_logged = false;
+    let mut use_software = software_decode;
+    let mut software_fallback = software_decode;
+    let mut no_frame_since: Option<Instant> = None;
     let mut waiting_for_keyframe = true;
     let mut last_output = Instant::now();
     let mut last_reset: Option<Instant> = None;
@@ -200,12 +204,32 @@ fn video_thread(
             Ok(f) => f,
             Err(RecvTimeoutError::Timeout) => {
                 let now = Instant::now();
+                if !have_decoded
+                    && !software_fallback
+                    && no_frame_since
+                        .is_some_and(|start| now.duration_since(start) >= Duration::from_secs(3))
+                {
+                    tracing::warn!("no decoded frame; retrying with software decoder");
+                    let Some(next) = open_decoder(true, width, height) else {
+                        break;
+                    };
+                    dec = next;
+                    use_software = true;
+                    software_fallback = true;
+                    stats.lock().backend = dec.backend();
+                    tracing::info!(backend = dec.backend(), "video decoder reopened");
+                    last_output = now;
+                    no_frame_since = None;
+                    request_keyframe(&shared);
+                    waiting_for_keyframe = true;
+                    continue;
+                }
                 if have_decoded
                     && now.duration_since(last_output) >= STALL_RESET
                     && last_reset.is_none_or(|t| now.duration_since(t) >= STALL_RESET * 2)
                 {
                     tracing::warn!("video decoder stalled; resetting");
-                    let Some(next) = open_decoder(software_decode, width, height) else {
+                    let Some(next) = open_decoder(use_software, width, height) else {
                         break;
                     };
                     dec = next;
@@ -220,6 +244,9 @@ fn video_thread(
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        if !have_decoded && no_frame_since.is_none() {
+            no_frame_since = Some(Instant::now());
+        }
         if !f.contiguous && !f.keyframe && !waiting_for_keyframe {
             tracing::debug!("video frame loss; waiting for keyframe");
             waiting_for_keyframe = true;
@@ -339,6 +366,10 @@ fn video_thread(
             Ok(None) => {}
             Err(e) => {
                 if !have_decoded {
+                    if !first_error_logged {
+                        tracing::warn!(error = %e, "video decode error before first frame");
+                        first_error_logged = true;
+                    }
                     continue;
                 }
                 tracing::warn!("decode error: {e}");

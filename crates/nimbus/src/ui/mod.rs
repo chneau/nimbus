@@ -248,10 +248,21 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                     app.gamepads = g;
                     woke = true;
                 }
+                UiMsg::KeyCaptured(name) => {
+                    app.apply_key_capture(name);
+                    woke = true;
+                }
+                UiMsg::KeyCaptureCancelled => {
+                    app.cancel_key_capture();
+                    woke = true;
+                }
                 UiMsg::Quit => break 'outer,
             }
         }
 
+        if app.tab != crate::ui::app::Tab::Keys && app.key_capture.is_some() {
+            app.cancel_key_capture();
+        }
         let update_start = Instant::now();
         app.update(&ctx);
         let update_ms = update_start.elapsed().as_secs_f32() * 1000.0;

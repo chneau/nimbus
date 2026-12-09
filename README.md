@@ -107,9 +107,11 @@ depending on vsync phase. The stats overlay (F1) shows the live breakdown
 * Per-console and per-title stream profiles: save resolution, bitrate,
   presentation, forced FPS, audio and playout settings for the current target
   from the in-stream menu; they apply automatically on the next stream.
-* Keyboard fallback when no controller is connected (Greenlight layout:
-  Enter=A, Backspace=B, X, Y, arrows=D-pad, WASD=left stick, `[`/`]`=bumpers,
-  `-`/`=`=triggers, M=Menu, V=View, N=Nexus).
+* Keyboard fallback using Better xCloud's standard mapping: WASD=left stick,
+  U/J/H/K=right stick, Space/E=A, C/Backspace=B, R=X, V=Y, Q/F=bumpers,
+  arrows/Digits 1-4=D-pad, Enter=Menu, Tab=View, Backquote=Xbox,
+  X=left-stick click, Z=right-stick click; every binding is editable in the
+  **Keys** tab.
 * Optional **keyboard & mouse gaming** on Windows (and other desktops): enable
   it in Settings, start a stream, then click the video to capture. The default
   mouse mode drives the right stick with speed-based shaping, sensitivity,
@@ -268,6 +270,7 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 | Reset settings | restore defaults (does not sign out) |
 | Stick deadzone | applies live |
 | Keyboard & mouse | gamepad-mapped or native keyboard plus right-stick/native mouse; click the video to capture, Esc/menu releases |
+| Key bindings | **Keys** tab: Better xCloud standard defaults, per-action rebinding, reset; applies to Keyboard mode "Gamepad mapping" |
 | Keyboard mode | Gamepad mapping (WASD/keys act as controller) or Native keyboard |
 | Mouse mode | Right stick (speed-shaped camera movement) or Native mouse reports |
 | Mouse sensitivity | scales right-stick deflection or native mouse movement |

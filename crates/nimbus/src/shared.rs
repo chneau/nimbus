@@ -16,6 +16,8 @@ pub enum UiMsg {
     ToggleStats,
     AppResumed,
     Gamepads(Vec<(u8, String)>),
+    KeyCaptured(String),
+    KeyCaptureCancelled,
     Quit,
 }
 
@@ -86,6 +88,7 @@ pub struct Shared {
     present_fps: AtomicU32,
     keyboard_mouse: AtomicBool,
     keyboard_native: AtomicBool,
+    key_capture: AtomicBool,
     mouse_mode: AtomicU32,
     mouse_sensitivity_bits: AtomicU32,
 }
@@ -99,6 +102,7 @@ impl Shared {
             present_fps: AtomicU32::new(0),
             keyboard_mouse: AtomicBool::new(false),
             keyboard_native: AtomicBool::new(false),
+            key_capture: AtomicBool::new(false),
             mouse_mode: AtomicU32::new(0),
             mouse_sensitivity_bits: AtomicU32::new(1.0f32.to_bits()),
         }
@@ -130,6 +134,14 @@ impl Shared {
 
     pub fn keyboard_native(&self) -> bool {
         self.keyboard_native.load(Ordering::Relaxed)
+    }
+
+    pub fn key_capture(&self) -> bool {
+        self.key_capture.load(Ordering::Relaxed)
+    }
+
+    pub fn set_key_capture(&self, enabled: bool) {
+        self.key_capture.store(enabled, Ordering::Relaxed);
     }
 
     pub fn mouse_mode(&self) -> u32 {

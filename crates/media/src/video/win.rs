@@ -394,6 +394,13 @@ impl MediaFoundationDecoder {
                     .GetGUID(&MF_MT_SUBTYPE)
                     .map_err(|error| MediaError::Decode(format!("Media Foundation: {error}")))?;
                 if subtype == MFVideoFormat_NV12 {
+                    let size = media_type.GetUINT64(&MF_MT_FRAME_SIZE).map_err(|error| {
+                        MediaError::Decode(format!("Media Foundation: {error}"))
+                    })?;
+                    if size != 0 {
+                        self.width = (size >> 32) as u32;
+                        self.height = size as u32;
+                    }
                     self.transform
                         .SetOutputType(0, &media_type, 0)
                         .map_err(|error| {

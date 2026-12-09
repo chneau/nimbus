@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,176 @@ pub enum Upscaling {
     #[default]
     Off,
     Fsr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum KeyAction {
+    MoveUp,
+    MoveDown,
+    MoveLeft,
+    MoveRight,
+    DpadUp,
+    DpadDown,
+    DpadLeft,
+    DpadRight,
+    RightStickUp,
+    RightStickDown,
+    RightStickLeft,
+    RightStickRight,
+    A,
+    B,
+    X,
+    Y,
+    LeftBumper,
+    RightBumper,
+    LeftTrigger,
+    RightTrigger,
+    Menu,
+    View,
+    Nexus,
+    LeftStick,
+    RightStick,
+}
+
+impl KeyAction {
+    pub const ALL: [KeyAction; 25] = [
+        Self::MoveUp,
+        Self::MoveDown,
+        Self::MoveLeft,
+        Self::MoveRight,
+        Self::DpadUp,
+        Self::DpadDown,
+        Self::DpadLeft,
+        Self::DpadRight,
+        Self::RightStickUp,
+        Self::RightStickDown,
+        Self::RightStickLeft,
+        Self::RightStickRight,
+        Self::A,
+        Self::B,
+        Self::X,
+        Self::Y,
+        Self::LeftBumper,
+        Self::RightBumper,
+        Self::LeftTrigger,
+        Self::RightTrigger,
+        Self::Menu,
+        Self::View,
+        Self::Nexus,
+        Self::LeftStick,
+        Self::RightStick,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MoveUp => "Left stick up",
+            Self::MoveDown => "Left stick down",
+            Self::MoveLeft => "Left stick left",
+            Self::MoveRight => "Left stick right",
+            Self::DpadUp => "D-pad up",
+            Self::DpadDown => "D-pad down",
+            Self::DpadLeft => "D-pad left",
+            Self::DpadRight => "D-pad right",
+            Self::RightStickUp => "Right stick up",
+            Self::RightStickDown => "Right stick down",
+            Self::RightStickLeft => "Right stick left",
+            Self::RightStickRight => "Right stick right",
+            Self::A => "A",
+            Self::B => "B",
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::LeftBumper => "Left bumper",
+            Self::RightBumper => "Right bumper",
+            Self::LeftTrigger => "Left trigger",
+            Self::RightTrigger => "Right trigger",
+            Self::Menu => "Menu",
+            Self::View => "View",
+            Self::Nexus => "Xbox",
+            Self::LeftStick => "Left stick click",
+            Self::RightStick => "Right stick click",
+        }
+    }
+
+    pub fn default_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::MoveUp => &["KeyW"],
+            Self::MoveDown => &["KeyS"],
+            Self::MoveLeft => &["KeyA"],
+            Self::MoveRight => &["KeyD"],
+            Self::DpadUp => &["ArrowUp", "Digit1"],
+            Self::DpadDown => &["ArrowDown", "Digit2"],
+            Self::DpadLeft => &["ArrowLeft", "Digit3"],
+            Self::DpadRight => &["ArrowRight", "Digit4"],
+            Self::RightStickUp => &["KeyU"],
+            Self::RightStickDown => &["KeyJ"],
+            Self::RightStickLeft => &["KeyH"],
+            Self::RightStickRight => &["KeyK"],
+            Self::A => &["Space", "KeyE"],
+            Self::B => &["KeyC", "Backspace"],
+            Self::X => &["KeyR"],
+            Self::Y => &["KeyV"],
+            Self::LeftBumper => &["KeyQ"],
+            Self::RightBumper => &["KeyF"],
+            Self::LeftTrigger => &[],
+            Self::RightTrigger => &[],
+            Self::Menu => &["Enter"],
+            Self::View => &["Tab"],
+            Self::Nexus => &["Backquote"],
+            Self::LeftStick => &["KeyX"],
+            Self::RightStick => &["KeyZ"],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Keybinds(BTreeMap<KeyAction, Vec<String>>);
+
+impl Default for Keybinds {
+    fn default() -> Self {
+        Self(
+            KeyAction::ALL
+                .iter()
+                .map(|action| {
+                    (
+                        *action,
+                        action
+                            .default_keys()
+                            .iter()
+                            .map(|key| (*key).to_owned())
+                            .collect(),
+                    )
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Keybinds {
+    pub fn keys(&self, action: KeyAction) -> &[String] {
+        self.0.get(&action).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    pub fn key(&self, action: KeyAction) -> &str {
+        self.keys(action)
+            .first()
+            .map(String::as_str)
+            .unwrap_or("Unbound")
+    }
+
+    pub fn set(&mut self, action: KeyAction, key: String) {
+        self.0.insert(action, vec![key]);
+    }
+
+    pub fn action_for(&self, key: &str) -> Option<KeyAction> {
+        KeyAction::ALL
+            .iter()
+            .find(|action| self.keys(**action).iter().any(|bound| bound == key))
+            .copied()
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -103,6 +274,8 @@ pub struct Settings {
     pub rumble: bool,
     pub keyboard_mouse: bool,
     pub keyboard_native: bool,
+    #[serde(default)]
+    pub keybinds: Keybinds,
     pub mouse_mode: MouseMode,
     pub mouse_sensitivity: f32,
     pub playout_ms: u32,
@@ -139,6 +312,7 @@ impl Default for Settings {
             rumble: true,
             keyboard_mouse: false,
             keyboard_native: false,
+            keybinds: Keybinds::default(),
             mouse_mode: MouseMode::RightStick,
             mouse_sensitivity: 1.0,
             playout_ms: 50,

@@ -426,6 +426,20 @@ impl Shell {
             PhysicalKey::Code(c) => Some(c),
             PhysicalKey::Unidentified(_) => None,
         };
+        if self.shared.key_capture() {
+            if down
+                && !ev.repeat
+                && let Some(code) = code
+            {
+                self.shared.set_key_capture(false);
+                if code == KeyCode::Escape {
+                    self.ui(UiMsg::KeyCaptureCancelled);
+                } else {
+                    self.ui(UiMsg::KeyCaptured(format!("{code:?}")));
+                }
+            }
+            return;
+        }
         if down && !ev.repeat {
             match code {
                 Some(KeyCode::F11) => {
@@ -462,7 +476,7 @@ impl Shell {
                 } else if !ev.repeat
                     && let Some(c) = code
                 {
-                    self.pads.handle_key(c, down, at);
+                    self.pads.handle_key(c, down, at, &self.settings.keybinds);
                     self.pads.flush(&self.shared, &self.ui_tx);
                 }
                 return;
@@ -470,7 +484,7 @@ impl Shell {
             if !ev.repeat
                 && let Some(c) = code
             {
-                self.pads.handle_key(c, down, at);
+                self.pads.handle_key(c, down, at, &self.settings.keybinds);
                 self.pads.flush(&self.shared, &self.ui_tx);
             }
             return;

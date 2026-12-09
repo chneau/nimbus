@@ -15,6 +15,7 @@ use winit::keyboard::KeyCode;
 use xcloud::protocol::input::{GamepadState, Vibration, button, stick, trigger};
 use xcloud::stream::Command;
 
+use crate::settings::{KeyAction, Keybinds};
 use crate::shared::{AppEvent, NavAction, Shared, UiMsg};
 
 const MAX_SLOTS: u8 = 4;
@@ -537,52 +538,76 @@ impl Gamepads {
         false
     }
 
-    pub fn handle_key(&mut self, key: KeyCode, down: bool, at: Instant) -> bool {
-        use KeyCode as K;
+    pub fn handle_key(
+        &mut self,
+        key: KeyCode,
+        down: bool,
+        at: Instant,
+        keybinds: &Keybinds,
+    ) -> bool {
+        let name = format!("{key:?}");
+        let Some(action) = keybinds.action_for(&name) else {
+            return false;
+        };
         let before = self.keyboard;
         let amount = |v: f32| if down { v } else { 0.0 };
         let k = &mut self.keyboard;
-        let bit = match key {
-            K::Enter | K::NumpadEnter => button::A,
-            K::Backspace => button::B,
-            K::KeyX => button::X,
-            K::KeyY => button::Y,
-            K::ArrowUp => button::DPAD_UP,
-            K::ArrowDown => button::DPAD_DOWN,
-            K::ArrowLeft => button::DPAD_LEFT,
-            K::ArrowRight => button::DPAD_RIGHT,
-            K::BracketLeft => button::LEFT_SHOULDER,
-            K::BracketRight => button::RIGHT_SHOULDER,
-            K::KeyL => button::LEFT_THUMB,
-            K::KeyR => button::RIGHT_THUMB,
-            K::KeyM => button::MENU,
-            K::KeyV => button::VIEW,
-            K::KeyN => button::NEXUS,
-            K::Minus => {
-                k.lt = amount(1.0);
-                0
-            }
-            K::Equal => {
-                k.rt = amount(1.0);
-                0
-            }
-            K::KeyW => {
+        let bit = match action {
+            KeyAction::MoveUp => {
                 k.ly = amount(1.0);
                 0
             }
-            K::KeyS => {
+            KeyAction::MoveDown => {
                 k.ly = amount(-1.0);
                 0
             }
-            K::KeyA => {
+            KeyAction::MoveLeft => {
                 k.lx = amount(-1.0);
                 0
             }
-            K::KeyD => {
+            KeyAction::MoveRight => {
                 k.lx = amount(1.0);
                 0
             }
-            _ => return false,
+            KeyAction::DpadUp => button::DPAD_UP,
+            KeyAction::DpadDown => button::DPAD_DOWN,
+            KeyAction::DpadLeft => button::DPAD_LEFT,
+            KeyAction::DpadRight => button::DPAD_RIGHT,
+            KeyAction::RightStickUp => {
+                k.ry = amount(1.0);
+                0
+            }
+            KeyAction::RightStickDown => {
+                k.ry = amount(-1.0);
+                0
+            }
+            KeyAction::RightStickLeft => {
+                k.rx = amount(-1.0);
+                0
+            }
+            KeyAction::RightStickRight => {
+                k.rx = amount(1.0);
+                0
+            }
+            KeyAction::A => button::A,
+            KeyAction::B => button::B,
+            KeyAction::X => button::X,
+            KeyAction::Y => button::Y,
+            KeyAction::LeftBumper => button::LEFT_SHOULDER,
+            KeyAction::RightBumper => button::RIGHT_SHOULDER,
+            KeyAction::LeftTrigger => {
+                k.lt = amount(1.0);
+                0
+            }
+            KeyAction::RightTrigger => {
+                k.rt = amount(1.0);
+                0
+            }
+            KeyAction::Menu => button::MENU,
+            KeyAction::View => button::VIEW,
+            KeyAction::Nexus => button::NEXUS,
+            KeyAction::LeftStick => button::LEFT_THUMB,
+            KeyAction::RightStick => button::RIGHT_THUMB,
         };
         if down {
             k.buttons |= bit;

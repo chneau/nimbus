@@ -21,7 +21,7 @@ use crate::pipeline::{
     AudioPipeline, AudioStatsSnapshot, DecodeStats, DecodedPicture, VideoPipeline,
 };
 use crate::profiles::{ProfileStore, StreamProfile};
-use crate::settings::{Paths, Settings};
+use crate::settings::{KeyAction, Paths, Settings};
 use crate::shared::{MainMsg, MainTx, NavAction, Shared};
 use crate::ui::images::Images;
 use crate::update::{self, Release, UpdateState};
@@ -64,16 +64,24 @@ pub enum Tab {
     Consoles,
     Cloud,
     Settings,
+    Keys,
     Doctor,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Consoles, Tab::Cloud, Tab::Settings, Tab::Doctor];
+    pub const ALL: [Tab; 5] = [
+        Tab::Consoles,
+        Tab::Cloud,
+        Tab::Settings,
+        Tab::Keys,
+        Tab::Doctor,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Tab::Consoles => "My consoles",
             Tab::Cloud => "Cloud gaming",
             Tab::Settings => "Settings",
+            Tab::Keys => "Keys",
             Tab::Doctor => "Doctor",
         }
     }
@@ -305,6 +313,7 @@ pub struct App {
     pub pending_focus_moves: Vec<egui::FocusDirection>,
     pub focus_follow_frames: u8,
     pub ui_scroll: egui::Vec2,
+    pub key_capture: Option<KeyAction>,
 }
 
 impl App {
@@ -389,10 +398,12 @@ impl App {
             pending_focus_moves: Vec::new(),
             focus_follow_frames: 0,
             ui_scroll: egui::Vec2::ZERO,
+            key_capture: None,
         };
         app.tab = match std::env::var("NIMBUS_TAB").as_deref() {
             Ok("cloud") => Tab::Cloud,
             Ok("settings") => Tab::Settings,
+            Ok("keys") => Tab::Keys,
             Ok("doctor") => Tab::Doctor,
             _ => Tab::Consoles,
         };
@@ -1374,6 +1385,28 @@ impl App {
         }
     }
 
+    pub fn begin_key_capture(&mut self, action: KeyAction) {
+        self.key_capture = Some(action);
+        self.shared.set_key_capture(true);
+        self.request_focus_reset = true;
+    }
+
+    pub fn cancel_key_capture(&mut self) {
+        self.key_capture = None;
+        self.shared.set_key_capture(false);
+    }
+
+    pub fn apply_key_capture(&mut self, name: String) {
+        let Some(action) = self.key_capture.take() else {
+            self.shared.set_key_capture(false);
+            return;
+        };
+        self.settings.keybinds.set(action, name);
+        self.save_settings();
+        self.toast(format!("{} binding saved.", action.label()));
+        self.shared.set_key_capture(false);
+    }
+
     pub fn save_settings(&mut self) {
         if let Err(e) = self.settings.save(&self.paths.settings()) {
             tracing::error!("cannot save settings: {e}");
@@ -1788,12 +1821,18 @@ impl App {
                 s.audio_stats = a.stats();
             }
         }
+        let mut resolution_warning = false;
         while let Ok(ev) = s.events.try_recv() {
             match ev {
                 StreamEvent::Connected => tracing::info!("transport connected"),
                 StreamEvent::Ready => s.ready = true,
                 StreamEvent::Disconnected(reason) => disconnect = Some(reason),
                 StreamEvent::VideoSize { width, height } => {
+                    if self.settings.resolution == xcloud::device_info::Resolution::P1440
+                        && (width, height) != (2560, 1440)
+                    {
+                        resolution_warning = true;
+                    }
                     s.server_video_size = Some((width, height))
                 }
                 StreamEvent::Rumble(vibration) => {
@@ -1879,6 +1918,11 @@ impl App {
                     }
                 }
             }
+        }
+        if resolution_warning {
+            self.toast(
+                "Xbox is sending 1080p. Set the console display to 1440p or 4K for 1440p streaming.",
+            );
         }
         if let Some(reason) = disconnect {
             self.begin_recovery(reason);

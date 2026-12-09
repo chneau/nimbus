@@ -12,7 +12,7 @@ use xcloud::stream::CodecPreference;
 use super::app::{App, DoctorAction, Load, LoginState, Screen, StreamTarget, Tab};
 use super::images::Images;
 use super::style::{ACCENT, ACCENT_BRIGHT, BG_CARD, BG_CARD_HOVER, TEXT_DIM, paint_focus_ring};
-use crate::settings::{MouseMode, PresentPref, Preset, Settings, UI_SCALES, Upscaling};
+use crate::settings::{KeyAction, MouseMode, PresentPref, Preset, Settings, UI_SCALES, Upscaling};
 use crate::shared::MainMsg;
 use crate::update::{self, UpdateState};
 
@@ -405,6 +405,7 @@ fn home(app: &mut App, ui: &mut Ui) {
             Tab::Consoles => consoles(app, ui),
             Tab::Cloud => cloud(app, ui),
             Tab::Settings => settings(app, ui),
+            Tab::Keys => keys(app, ui),
             Tab::Doctor => doctor(app, ui),
         });
 }
@@ -1456,6 +1457,93 @@ impl SettingsUi {
     }
 }
 
+fn keys(app: &mut App, ui: &mut Ui) {
+    clear_settings_rows(ui);
+    let scroll = app.ui_scroll;
+    let mut capture = None;
+    let mut reset = false;
+    let mut cancel = false;
+    let scroll_area = egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .show(ui, |ui| {
+            ui.scroll_with_delta(scroll);
+            ui.label(
+                RichText::new(
+                    "Keyboard bindings apply when Keyboard & mouse is enabled and Keyboard mode is Gamepad mapping. Select Change, then press a key; Esc cancels.",
+                )
+                .color(TEXT_DIM),
+            );
+            settings_card(ui, "Keyboard bindings", |ui| {
+                for action in KeyAction::ALL {
+                    let capture_here = app.key_capture == Some(action);
+                    let response = ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
+                        ui.painter().text(
+                            rect.left_center(),
+                            Align2::LEFT_CENTER,
+                            action.label(),
+                            FontId::proportional(17.0),
+                            Color32::from_gray(200),
+                        );
+                        let current = if capture_here {
+                            "Press a key…".to_owned()
+                        } else {
+                            let keys = app.settings.keybinds.keys(action);
+                            if keys.is_empty() {
+                                "Unbound".to_owned()
+                            } else {
+                                keys.join(" / ")
+                            }
+                        };
+                        let r = ui.add(
+                            egui::Button::new(current)
+                                .selected(capture_here)
+                                .min_size(vec2(180.0, 36.0))
+                                .corner_radius(18.0),
+                        );
+                        focus_scroll(ui, &r);
+                        if r.clicked() {
+                            capture = Some(action);
+                        }
+                    });
+                    record_settings_row(ui, response.response.rect);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if focus_button(ui, "Reset bindings").clicked() {
+                        reset = true;
+                    }
+                    if app.key_capture.is_some() && focus_button(ui, "Cancel capture").clicked() {
+                        cancel = true;
+                    }
+                });
+                ui.label(
+                    RichText::new("Default bindings match Better xCloud's standard keyboard mapping.")
+                        .color(TEXT_DIM),
+                );
+            });
+        });
+    let bottom = ui.max_rect().bottom().max(scroll_area.inner_rect.bottom());
+    mask_scroll_edges_at(
+        ui,
+        &scroll_area,
+        Color32::BLACK,
+        bottom,
+        settings_mask(ui, bottom, scroll_bottom_margin(ui)),
+    );
+    if reset {
+        app.settings.keybinds.reset();
+        app.save_settings();
+        app.toast("Keyboard bindings reset.");
+    }
+    if cancel {
+        app.cancel_key_capture();
+    }
+    if let Some(action) = capture {
+        app.begin_key_capture(action);
+    }
+}
+
 fn settings(app: &mut App, ui: &mut Ui) {
     clear_settings_rows(ui);
     let regions: Vec<String> = match &app.cloud {
@@ -1491,25 +1579,34 @@ fn settings(app: &mut App, ui: &mut Ui) {
             if ui.available_width() >= 1600.0 {
                 ui.columns(3, |cols| {
                     state.interface(&mut cols[0]);
-                    state.stream(&mut cols[0]);
                     state.video(&mut cols[1]);
                     state.controls(&mut cols[2]);
-                    state.advanced(&mut cols[2]);
+                });
+                ui.add_space(10.0);
+                ui.columns(3, |cols| {
+                    state.stream(&mut cols[0]);
+                    state.advanced(&mut cols[1]);
                     state.account(&mut cols[2]);
                 });
             } else if ui.available_width() >= 1080.0 {
                 ui.columns(2, |cols| {
                     state.interface(&mut cols[0]);
+                    state.video(&mut cols[1]);
+                });
+                ui.add_space(10.0);
+                ui.columns(2, |cols| {
                     state.stream(&mut cols[0]);
-                    state.video(&mut cols[0]);
                     state.controls(&mut cols[1]);
-                    state.advanced(&mut cols[1]);
+                });
+                ui.add_space(10.0);
+                ui.columns(2, |cols| {
+                    state.advanced(&mut cols[0]);
                     state.account(&mut cols[1]);
                 });
             } else {
                 state.interface(ui);
-                state.stream(ui);
                 state.video(ui);
+                state.stream(ui);
                 state.controls(ui);
                 state.advanced(ui);
                 state.account(ui);
