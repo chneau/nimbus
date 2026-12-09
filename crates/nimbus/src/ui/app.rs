@@ -781,7 +781,8 @@ impl App {
             resolution: stream_settings.resolution,
             codec: self.settings.codec,
             max_video_kbps: (stream_settings.max_bitrate_mbps > 0)
-                .then_some(stream_settings.max_bitrate_mbps * 1000),
+                .then_some(stream_settings.max_bitrate_mbps * 1000)
+                .or_else(|| stream_settings.resolution.default_max_kbps()),
             locale: self.settings.locale.clone(),
             playout_ms: std::env::var("NIMBUS_PLAYOUT_MS")
                 .ok()

@@ -12,20 +12,23 @@ pub enum Resolution {
     P1080Hq,
     #[serde(rename = "720p-hq")]
     P720Hq,
+    #[serde(rename = "1440p")]
+    P1440,
 }
 
 impl Resolution {
-    pub const ALL: [Resolution; 4] = [
+    pub const ALL: [Resolution; 5] = [
         Resolution::P720,
         Resolution::P720Hq,
         Resolution::P1080,
         Resolution::P1080Hq,
+        Resolution::P1440,
     ];
 
     pub fn os_name(self) -> &'static str {
         match self {
             Resolution::P720 => "android",
-            Resolution::P1080 => "windows",
+            Resolution::P1080 | Resolution::P1440 => "windows",
             Resolution::P1080Hq | Resolution::P720Hq => "tizen",
         }
     }
@@ -34,6 +37,7 @@ impl Resolution {
         match self {
             Resolution::P720 | Resolution::P720Hq => (1280, 720),
             Resolution::P1080 | Resolution::P1080Hq => (1920, 1080),
+            Resolution::P1440 => (2560, 1440),
         }
     }
 
@@ -43,6 +47,24 @@ impl Resolution {
             Resolution::P720Hq => "720p (high bitrate)",
             Resolution::P1080 => "1080p",
             Resolution::P1080Hq => "1080p (high bitrate)",
+            Resolution::P1440 => "1440p (30 Mbps)",
+        }
+    }
+
+    pub fn default_max_kbps(self) -> Option<u32> {
+        match self {
+            Resolution::P1440 => Some(30_000),
+            _ => None,
+        }
+    }
+
+    pub fn stream_alias(self) -> &'static str {
+        match self {
+            Resolution::P720 => "720",
+            Resolution::P720Hq => "720HQ",
+            Resolution::P1080 => "1080",
+            Resolution::P1080Hq => "1080HQ",
+            Resolution::P1440 => "1440",
         }
     }
 }

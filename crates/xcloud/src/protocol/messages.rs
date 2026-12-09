@@ -15,6 +15,10 @@ pub fn control_keyframe_request(ifr: bool) -> String {
     json!({ "message": "videoKeyframeRequested", "ifrRequested": ifr }).to_string()
 }
 
+pub fn control_resolution(alias: &str) -> String {
+    json!({ "message": "userRequestedResolutionUpdate", "resolutionAlias": alias }).to_string()
+}
+
 pub fn message_handshake() -> String {
     json!({
         "type": "Handshake",

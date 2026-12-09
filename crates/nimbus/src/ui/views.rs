@@ -1037,7 +1037,18 @@ impl SettingsUi {
                 " Mbps",
                 "0 uses the server default. Higher values improve detail but need stable Wi-Fi.",
             );
-            ui.label(RichText::new("0 Mbps leaves the bitrate to the server.").color(TEXT_DIM));
+            ui.label(
+                RichText::new(
+                    if self.settings.resolution == Resolution::P1440
+                        && self.settings.max_bitrate_mbps == 0
+                    {
+                        "0 Mbps uses the 1440p 30 Mbps profile."
+                    } else {
+                        "0 Mbps leaves the bitrate to the server."
+                    },
+                )
+                .color(TEXT_DIM),
+            );
         });
     }
 

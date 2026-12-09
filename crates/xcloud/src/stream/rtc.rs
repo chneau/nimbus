@@ -191,6 +191,7 @@ pub(crate) struct DriverInit {
     pub pending_events: Vec<Event>,
     pub sinks: StreamSinks,
     pub video_size: (u32, u32),
+    pub resolution_alias: &'static str,
     pub input_version: u8,
     pub playout_ms: u32,
 }
@@ -418,6 +419,7 @@ struct Driver {
     video_mid: Mid,
     epoch: Instant,
     video_size: (u32, u32),
+    resolution_alias: &'static str,
 
     open: Vec<ChannelKind>,
     outbox: VecDeque<(ChannelKind, bool, Vec<u8>)>,
@@ -474,6 +476,7 @@ pub(crate) fn spawn(init: DriverInit) -> Result<(StreamHandle, std::thread::Join
         video_mid: init.video_mid,
         epoch,
         video_size: init.video_size,
+        resolution_alias: init.resolution_alias,
         open: Vec::new(),
         outbox: VecDeque::new(),
         handshake_done: false,
@@ -1192,6 +1195,11 @@ impl Driver {
                         );
                     }
                 }
+                self.send(
+                    ChannelKind::Control,
+                    false,
+                    messages::control_resolution(self.resolution_alias).into_bytes(),
+                );
                 let ts = self.ms();
                 let meta = self.encoder.client_metadata(1, ts);
                 self.send(ChannelKind::Input, true, meta);

@@ -64,7 +64,7 @@ Start Menu shortcut.
 
 | | Greenlight (Electron / Chromium WebRTC) | Nimbus |
 |---|---|---|
-| Resolution / bitrate | 720p or 1080p (`windows` device profile) | **1080p high-bitrate profile by default** (`tizen` device profile, the trick Better xCloud uses) |
+| Resolution / bitrate | 720p or 1080p (`windows` device profile) | **1440p at 30 Mbps, or 1080p high-bitrate by default** (`tizen` device profile, the trick Better xCloud uses) |
 | H.264 profile | Main preferred via `setCodecPreferences` | Main preferred too, plus an optional High-profile offer |
 | Jitter buffer | Chromium's adaptive playout delay buffer | **adaptive 40–150 ms reorder/playout buffer** (default 50 ms) paced from RTP timestamps; `NIMBUS_PLAYOUT_MS` tunes or disables it |
 | Decode | Chromium pipeline (VA-API often disabled on Linux, i.e. software decode on the Deck) | Mac: **VideoToolbox called directly**, decoded frames rendered straight from GPU memory (zero copy). Deck: FFmpeg's H.264 decoder with **VA-API**; DMA-BUF import into Vulkan when the driver exposes it, otherwise CPU transfer. Windows: Media Foundation **hardware decode** with bundled OpenH264 CPU fallback. One frame in → one frame out after playout ordering |
@@ -249,9 +249,9 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 |---|---|
 | Interface scale | 90 / 100 / 110 / 125%; applies immediately, defaults to 100% for 1280×800 |
 | Reduce motion | disables spinners and scroll animation |
-| Resolution | 720p (`android`), **720p high bitrate** (`tizen`), 1080p (`windows`), **1080p high bitrate** (`tizen`) device profiles |
+| Resolution | 720p (`android`), **720p high bitrate** (`tizen`), 1080p (`windows`), **1080p high bitrate** (`tizen`), **1440p 30 Mbps** (`windows`, requires a 1440p/4K console display mode) device profiles |
 | H.264 profile | Main (default), High (experimental, falls back if the server doesn't offer it), Baseline |
-| Max bitrate | `b=AS` cap for slow connections; Unlimited by default |
+| Max bitrate | `b=AS` cap for slow connections; Unlimited by default (1440p uses a 30 Mbps cap unless overridden) |
 | Preset | Low latency (30 ms, mailbox, sharpening 0.25), Balanced (50 ms, mailbox, 0.35), Smooth (80 ms, V-Sync, 0.45) |
 | Playout buffer | Off / 30 / 50 / 80 / 120 / 150 ms; `NIMBUS_PLAYOUT_MS` overrides it at stream start |
 | Presentation | Low latency (mailbox when available, else V-Sync with one frame in flight), V-Sync (two frames, smoothest), Immediate (lowest latency, may tear) |

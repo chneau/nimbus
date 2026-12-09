@@ -468,6 +468,7 @@ pub async fn start_stream(
         pending_events,
         sinks,
         video_size: (w, h),
+        resolution_alias: cfg.resolution.stream_alias(),
         input_version,
         playout_ms: cfg.playout_ms,
     })?;
