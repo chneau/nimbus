@@ -734,6 +734,7 @@ impl Driver {
                         let now_present = added || i == 0;
                         if now_present && !was {
                             *slot = Some(GamepadState::default());
+                            self.pads_dirty = true;
                         } else if !now_present {
                             *slot = None;
                             self.pending_pad_at[i as usize] = None;

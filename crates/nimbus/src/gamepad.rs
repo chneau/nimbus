@@ -51,6 +51,7 @@ pub enum PadEventKind {
     Connected {
         id: usize,
         name: String,
+        slot: u8,
     },
     Disconnected {
         id: usize,
@@ -177,9 +178,20 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
 
     let initial: Vec<GamepadId> = gilrs.gamepads().map(|(id, _)| id).collect();
     for id in initial {
-        if let Some(kind) = connect(&gilrs, id, &ignore, &mut ignored) {
-            assign_slot(&mut slots, id);
-            if !send_pad(&proxy, Instant::now(), kind) {
+        if let Some(PadEventKind::Connected {
+            id: pad_id, name, ..
+        }) = connect(&gilrs, id, &ignore, &mut ignored)
+        {
+            let slot = assign_slot(&mut slots, id).unwrap_or(0);
+            if !send_pad(
+                &proxy,
+                Instant::now(),
+                PadEventKind::Connected {
+                    id: pad_id,
+                    name,
+                    slot,
+                },
+            ) {
                 return;
             }
         }
@@ -197,10 +209,17 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
         let send = |kind| send_pad(&proxy, at, kind);
         let changed = match ev.event {
             EventType::Connected => match connect(&gilrs, ev.id, &ignore, &mut ignored) {
-                Some(kind) => {
-                    assign_slot(&mut slots, ev.id);
-                    send(kind)
+                Some(PadEventKind::Connected {
+                    id: pad_id, name, ..
+                }) => {
+                    let slot = assign_slot(&mut slots, ev.id).unwrap_or(0);
+                    send(PadEventKind::Connected {
+                        id: pad_id,
+                        name,
+                        slot,
+                    })
                 }
+                Some(kind) => send(kind),
                 None => true,
             },
             EventType::Disconnected => {
@@ -244,10 +263,13 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
 }
 
 #[cfg(not(target_os = "android"))]
-fn assign_slot(slots: &mut [Option<GamepadId>; SLOTS], id: GamepadId) {
-    if let Some(slot) = slots.iter_mut().find(|slot| slot.is_none()) {
-        *slot = Some(id);
-    }
+fn assign_slot(slots: &mut [Option<GamepadId>; SLOTS], id: GamepadId) -> Option<u8> {
+    let (index, slot) = slots
+        .iter_mut()
+        .enumerate()
+        .find(|(_, slot)| slot.is_none())?;
+    *slot = Some(id);
+    u8::try_from(index).ok()
 }
 
 #[cfg(not(target_os = "android"))]
@@ -345,6 +367,7 @@ fn connect(
     Some(PadEventKind::Connected {
         id: id.into(),
         name: pad.name().to_owned(),
+        slot: 0,
     })
 }
 
@@ -440,12 +463,17 @@ impl Gamepads {
     pub fn handle_event(&mut self, ev: PadEvent, shared: &Shared) -> bool {
         let at = ev.at;
         match ev.kind {
-            PadEventKind::Connected { id, name } => {
+            PadEventKind::Connected { id, name, slot } => {
                 if self.pads.iter().any(|p| p.id == id) {
                     return false;
                 }
-                let Some(slot) = self.free_slot() else {
-                    return false;
+                let slot = if slot < MAX_SLOTS && !self.pads.iter().any(|p| p.slot == slot) {
+                    slot
+                } else {
+                    let Some(slot) = self.free_slot() else {
+                        return false;
+                    };
+                    slot
                 };
                 tracing::info!(%name, slot, "controller connected");
                 self.pads.push(Pad {

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use jni::objects::{JIntArray, JObject, JString, JValue, JValueOwned};
@@ -65,40 +66,42 @@ fn read_loop(proxy: EventLoopProxy<AppEvent>) {
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) };
     let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
         let class = env.find_class(jni_str!("android/view/InputDevice"))?;
-        let mut connected: Option<i32> = None;
-        let mut last = State::default();
+        let mut connected = BTreeMap::<i32, State>::new();
         loop {
-            let mut found = None;
+            let mut found = Vec::new();
             env.with_local_frame(32, |env| -> jni::errors::Result<()> {
-                found = read_device(env, &class)?;
+                found = read_devices(env, &class)?;
                 Ok(())
             })?;
             let now = Instant::now();
-            match found {
-                Some((id, name, state)) => {
-                    if connected != Some(id) {
-                        if let Some(old) = connected {
-                            send(&proxy, now, PadEventKind::Disconnected { id: old as usize });
-                        }
-                        connected = Some(id);
-                        last = State::default();
-                        send(
-                            &proxy,
-                            now,
-                            PadEventKind::Connected {
-                                id: id as usize,
-                                name,
-                            },
-                        );
-                    }
-                    emit_diff(&proxy, now, id as usize, last, state);
-                    last = state;
+            for (id, name, state) in &found {
+                let previous = connected.get(id).copied().unwrap_or_default();
+                if !connected.contains_key(id) {
+                    send(
+                        &proxy,
+                        now,
+                        PadEventKind::Connected {
+                            id: *id as usize,
+                            name: name.clone(),
+                            slot: 0,
+                        },
+                    );
                 }
-                None => {
-                    if let Some(old) = connected.take() {
-                        send(&proxy, now, PadEventKind::Disconnected { id: old as usize });
-                    }
-                }
+                emit_diff(&proxy, now, *id as usize, previous, *state);
+            }
+            let present: std::collections::BTreeSet<i32> =
+                found.iter().map(|(id, _, _)| *id).collect();
+            let removed: Vec<i32> = connected
+                .keys()
+                .copied()
+                .filter(|id| !present.contains(id))
+                .collect();
+            for id in removed {
+                connected.remove(&id);
+                send(&proxy, now, PadEventKind::Disconnected { id: id as usize });
+            }
+            for (id, _, state) in found {
+                connected.insert(id, state);
             }
             std::thread::sleep(Duration::from_millis(8));
         }
@@ -108,24 +111,25 @@ fn read_loop(proxy: EventLoopProxy<AppEvent>) {
     }
 }
 
-fn read_device(
+fn read_devices(
     env: &mut Env,
     class: &jni::objects::JClass,
-) -> jni::errors::Result<Option<(i32, String, State)>> {
+) -> jni::errors::Result<Vec<(i32, String, State)>> {
     let value = env.call_static_method(class, jni_str!("getDeviceIds"), jni_sig!("()[I"), &[])?;
     let ids = unsafe {
         let object = value.l()?;
         if object.is_null() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         JIntArray::from_raw(env, object.as_raw() as jni::sys::jarray)
     };
     let len = env.get_array_length(&ids)?;
     if len <= 0 {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let mut ids_buf = vec![0i32; len as usize];
     env.get_int_array_region(&ids, 0, &mut ids_buf)?;
+    let mut out = Vec::new();
     for id in ids_buf {
         let device = env
             .call_static_method(
@@ -147,9 +151,9 @@ fn read_device(
         }
         let name = device_name(env, &device).unwrap_or_else(|| "Android controller".into());
         let state = read_state(env, &device);
-        return Ok(Some((id, name, state)));
+        out.push((id, name, state));
     }
-    Ok(None)
+    Ok(out)
 }
 
 fn device_name(env: &mut Env, device: &JObject) -> Option<String> {

@@ -100,8 +100,10 @@ depending on vsync phase. The stats overlay (F1) shows the live breakdown
 * In-stream menu (**View + Menu**, or Esc): resume, **Xbox button** (the
   Steam Deck has no usable guide button), settings, save stream profile,
   stats, fullscreen, request keyframe, disconnect.
-* Controller rumble on Linux and Windows; vibrations from the stream drive the
-  gamepad's force feedback. macOS and Android have no rumble backend.
+* Up to **4 controllers** for local co-op, hot-plugged at any time. Each
+  controller gets a stable player slot (P1-P4), registers on the stream's
+  control channel, and sends its own input state; rumble is routed back to the
+  matching player. macOS and Android have no rumble backend.
 * Per-console and per-title stream profiles: save resolution, bitrate,
   presentation, forced FPS, audio and playout settings for the current target
   from the in-stream menu; they apply automatically on the next stream.
