@@ -12,7 +12,9 @@ use xcloud::stream::CodecPreference;
 use super::app::{App, DoctorAction, Load, LoginState, Screen, StreamTarget, Tab};
 use super::images::Images;
 use super::style::{ACCENT, ACCENT_BRIGHT, BG_CARD, BG_CARD_HOVER, TEXT_DIM, paint_focus_ring};
-use crate::settings::{KeyAction, MouseMode, PresentPref, Preset, Settings, UI_SCALES, Upscaling};
+use crate::settings::{
+    KeyAction, Keybinds, MouseMode, PresentPref, Preset, Settings, UI_SCALES, Upscaling,
+};
 use crate::shared::MainMsg;
 use crate::update::{self, UpdateState};
 
@@ -1457,6 +1459,194 @@ impl SettingsUi {
     }
 }
 
+fn key_overview_text(binds: &Keybinds, action: KeyAction) -> String {
+    binds
+        .keys(action)
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "Unbound".to_owned())
+}
+
+fn draw_controller_overview(ui: &mut Ui, binds: &Keybinds) {
+    let width = ui.available_width().min(900.0);
+    let scale = width / 900.0;
+    let height = 300.0 * scale;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter_at(rect);
+    let point = |x: f32, y: f32| rect.min + vec2(x * scale, y * scale);
+    let body = Color32::from_rgb(38, 41, 40);
+    let edge = Color32::from_rgb(78, 84, 81);
+    let text = Color32::from_gray(220);
+    let dim = Color32::from_gray(155);
+    let stroke = Stroke::new(2.0 * scale, edge);
+    for (x0, y0, x1, y1, radius) in [
+        (85.0, 55.0, 815.0, 245.0, 54.0),
+        (95.0, 170.0, 280.0, 292.0, 66.0),
+        (620.0, 170.0, 805.0, 292.0, 66.0),
+    ] {
+        let bounds = egui::Rect::from_min_max(point(x0, y0), point(x1, y1));
+        painter.rect_filled(
+            bounds,
+            egui::CornerRadius::same((radius * scale) as u8),
+            body,
+        );
+        painter.rect_stroke(
+            bounds,
+            egui::CornerRadius::same((radius * scale) as u8),
+            stroke,
+            egui::StrokeKind::Outside,
+        );
+    }
+
+    let label = |x: f32, y: f32, value: &str, color: Color32, size: f32| {
+        painter.text(
+            point(x, y),
+            Align2::CENTER_CENTER,
+            value,
+            FontId::proportional(size * scale),
+            color,
+        );
+    };
+    let key = |x: f32, y: f32, action: KeyAction| {
+        label(x, y, &key_overview_text(binds, action), dim, 10.0);
+    };
+    let pad = |x: f32, y: f32, w: f32, h: f32, name: &str, action: KeyAction| {
+        let bounds = egui::Rect::from_min_max(point(x, y), point(x + w, y + h));
+        painter.rect_filled(
+            bounds,
+            egui::CornerRadius::same((8.0 * scale) as u8),
+            Color32::from_rgb(24, 27, 26),
+        );
+        painter.rect_stroke(
+            bounds,
+            egui::CornerRadius::same((8.0 * scale) as u8),
+            Stroke::new(1.5 * scale, edge),
+            egui::StrokeKind::Outside,
+        );
+        label(x + w / 2.0, y + h / 2.0, name, text, 12.0);
+        key(x + w / 2.0, y + h + 12.0, action);
+    };
+
+    pad(205.0, 12.0, 80.0, 22.0, "LT", KeyAction::LeftTrigger);
+    pad(615.0, 12.0, 80.0, 22.0, "RT", KeyAction::RightTrigger);
+    pad(280.0, 50.0, 90.0, 24.0, "LB", KeyAction::LeftBumper);
+    pad(530.0, 50.0, 90.0, 24.0, "RB", KeyAction::RightBumper);
+
+    let stick = |x: f32, y: f32, name: &str, click: KeyAction, move_keys: [KeyAction; 4]| {
+        painter.circle_filled(point(x, y), 31.0 * scale, Color32::from_rgb(24, 27, 26));
+        painter.circle_stroke(point(x, y), 31.0 * scale, Stroke::new(1.5 * scale, edge));
+        label(x, y, name, text, 12.0);
+        key(x, y + 44.0, click);
+        let move_text = format!(
+            "{}/{}/{}/{}",
+            key_overview_text(binds, move_keys[0]),
+            key_overview_text(binds, move_keys[1]),
+            key_overview_text(binds, move_keys[2]),
+            key_overview_text(binds, move_keys[3])
+        );
+        label(x, y + 58.0, &move_text, dim, 9.0);
+    };
+    stick(
+        240.0,
+        135.0,
+        "L3",
+        KeyAction::LeftStick,
+        [
+            KeyAction::MoveUp,
+            KeyAction::MoveLeft,
+            KeyAction::MoveDown,
+            KeyAction::MoveRight,
+        ],
+    );
+    stick(
+        660.0,
+        155.0,
+        "R3",
+        KeyAction::RightStick,
+        [
+            KeyAction::RightStickUp,
+            KeyAction::RightStickLeft,
+            KeyAction::RightStickDown,
+            KeyAction::RightStickRight,
+        ],
+    );
+
+    let dpad = egui::Rect::from_min_max(point(135.0, 155.0), point(195.0, 215.0));
+    painter.rect_filled(
+        dpad,
+        egui::CornerRadius::same(4),
+        Color32::from_rgb(24, 27, 26),
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_max(point(155.0, 135.0), point(175.0, 235.0)),
+        egui::CornerRadius::same(4),
+        Color32::from_rgb(24, 27, 26),
+    );
+    key(165.0, 125.0, KeyAction::DpadUp);
+    key(165.0, 245.0, KeyAction::DpadDown);
+    key(110.0, 195.0, KeyAction::DpadLeft);
+    key(220.0, 195.0, KeyAction::DpadRight);
+
+    let buttons = [
+        (
+            KeyAction::Y,
+            580.0,
+            85.0,
+            Color32::from_rgb(230, 200, 60),
+            "Y",
+            580.0,
+            63.0,
+        ),
+        (
+            KeyAction::X,
+            540.0,
+            120.0,
+            Color32::from_rgb(70, 150, 230),
+            "X",
+            512.0,
+            120.0,
+        ),
+        (
+            KeyAction::B,
+            620.0,
+            120.0,
+            Color32::from_rgb(220, 80, 70),
+            "B",
+            648.0,
+            120.0,
+        ),
+        (
+            KeyAction::A,
+            580.0,
+            155.0,
+            Color32::from_rgb(90, 190, 95),
+            "A",
+            580.0,
+            177.0,
+        ),
+    ];
+    for (action, x, y, color, name, key_x, key_y) in buttons {
+        painter.circle_filled(point(x, y), 20.0 * scale, color);
+        label(x, y, name, Color32::from_rgb(18, 20, 19), 15.0);
+        key(key_x, key_y, action);
+    }
+
+    for (x, name, action) in [
+        (400.0, "View", KeyAction::View),
+        (460.0, "Menu", KeyAction::Menu),
+        (520.0, "Xbox", KeyAction::Nexus),
+    ] {
+        painter.circle_filled(point(x, 220.0), 11.0 * scale, Color32::from_rgb(24, 27, 26));
+        painter.circle_stroke(
+            point(x, 220.0),
+            11.0 * scale,
+            Stroke::new(1.0 * scale, edge),
+        );
+        label(x, 205.0, name, dim, 9.0);
+        key(x, 238.0, action);
+    }
+}
+
 fn keys(app: &mut App, ui: &mut Ui) {
     clear_settings_rows(ui);
     let scroll = app.ui_scroll;
@@ -1474,6 +1664,9 @@ fn keys(app: &mut App, ui: &mut Ui) {
                 )
                 .color(TEXT_DIM),
             );
+            settings_card(ui, "Controller", |ui| {
+                draw_controller_overview(ui, &app.settings.keybinds);
+            });
             settings_card(ui, "Keyboard bindings", |ui| {
                 for action in KeyAction::ALL {
                     let capture_here = app.key_capture == Some(action);

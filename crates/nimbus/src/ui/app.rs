@@ -81,7 +81,7 @@ impl Tab {
             Tab::Consoles => "My consoles",
             Tab::Cloud => "Cloud gaming",
             Tab::Settings => "Settings",
-            Tab::Keys => "Keys",
+            Tab::Keys => "Controller",
             Tab::Doctor => "Doctor",
         }
     }
