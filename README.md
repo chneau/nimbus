@@ -81,6 +81,67 @@ with no dropped frames after startup; end-to-end latency is about 50–65 ms
 depending on vsync phase. The stats overlay (F1) shows the live breakdown
 (playout buffer + network/queue + decode + render).
 
+## Performance optimisations
+
+Runtime work, grouped by where it removes latency or jitter:
+
+**Transport and presentation**
+* Sans-IO `str0m` WebRTC on a dedicated network thread, woken by `mio::Waker`;
+  no 60 Hz networking loop and no browser/Electron layer.
+* Adaptive 40–150 ms reorder/playout buffer (default 50 ms) keyed by RTP
+  timestamps. Loss still uses NACK/RTX/PLI; retransmits can fill gaps before a
+  frame is released. `NIMBUS_PLAYOUT_MS` and Settings can tune or disable it.
+* Presentation is paced from the RTP cadence, not from decode completion:
+  latest-frame mailbox, last-frame-on-stall, forced presentation FPS, and
+  selectable Mailbox / FIFO(1) / Immediate present modes.
+* Bounded video queue and keyframe recovery; queue depth, queue-full events,
+  keyframe waits and consumer stalls are exposed in stats and logs.
+
+**Decode and GPU**
+* Hardware H.264 decode where available: VideoToolbox (Mac), VA-API
+  (Steam Deck / Linux), Media Foundation (Windows), with OpenH264 / FFmpeg
+  software fallbacks, including Android.
+* Zero-copy paths: VideoToolbox → Metal on Mac; VA-API NV12 DMA-BUF → Vulkan
+  on Linux via one multi-plane image, per-plane DRM layouts, explicit
+  producer/consumer sync-file fences, pooled texture reuse and leases held
+  until GPU completion. CPU upload remains the fallback.
+* YUV → RGB conversion and CAS-style sharpening in the main render pass;
+  optional FSR1-style EASU + RCAS as a single compute pass, then blit.
+  Upscaling is skipped when the stream already matches the display.
+* The renderer reuses textures and buffers instead of allocating per frame.
+
+**Input and audio**
+* Controller input is event driven: state changes and releases are sent
+  immediately, with a 16 ms heartbeat. Up to four controllers are tracked
+  independently, and app-event → packet latency, coalescing and drops are
+  counted in F1.
+* 48 kHz Opus decoded in pure Rust, low-latency audio output with an
+  adjustable buffer, underrun/overrun counters and manual audio delay.
+
+**UI and diagnostics**
+* Event-driven egui rendering with a 2 Hz idle cadence; focus/nav changes
+  request an immediate repaint, while idle menus do not spin.
+* F1 and the diagnostics export break latency into queue, decode, render,
+  surface wait, present wait and input path; recent additions log
+  `video_loop_gap`, `queue_wait_ms`, `avcodec_send/receive` and `mailbox_put`
+  when a stage exceeds its threshold.
+* Reconnects use bounded backoff (1, 2, 4, 8, 15 s), cancelling during connect
+  stops the startup task, and shutdown cleans up the session rather than
+  leaving a worker running.
+
+**Build and platform**
+* Release builds use thin LTO and one codegen unit; dependencies stay
+  optimized in dev so decode/network latency is representative while
+  developing.
+* Linux builds use a static FFmpeg (H.264 + VA-API); no FFmpeg is linked on
+  macOS. The Deck build runs in a pinned Ubuntu 22.04 container.
+* SteamOS pins the UI scale to 1 for the 1280×800 panel, so no scale-factor
+  environment variable is needed.
+
+If you see periodic 100–400 ms hitches on Steam, disable the Steam Overlay for
+Nimbus: the overlay hooks the Vulkan present path. In local stall captures the
+stream still reported normal RTT, decode time and no packet loss.
+
 ## Features
 
 * Microsoft sign-in with a **device code + QR code** (scan it from your phone,
