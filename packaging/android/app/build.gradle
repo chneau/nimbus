@@ -2,6 +2,28 @@ plugins {
     id "com.android.application"
 }
 
+def cargoVersion = {
+    def match = file("${rootDir}/../../Cargo.toml").text =~ /(?m)^version\s*=\s*"([^"]+)"/
+    match.find() ? match.group(1) : "0.0.0"
+}()
+
+def rustlsVerifierVersion = {
+    def lines = file("${rootDir}/../../Cargo.lock").readLines()
+    def index = lines.findIndexOf { it.trim() == 'name = "rustls-platform-verifier-android"' }
+    if (index < 0) {
+        throw new GradleException("rustls-platform-verifier-android not found in Cargo.lock")
+    }
+    def line = lines.drop(index + 1).find { it.trim().startsWith("version = ") }
+    if (line == null) {
+        throw new GradleException("rustls-platform-verifier-android has no version in Cargo.lock")
+    }
+    def versionMatch = line =~ /"([^"]+)"/
+    if (!versionMatch.find()) {
+        throw new GradleException("rustls-platform-verifier-android has an invalid version in Cargo.lock")
+    }
+    versionMatch.group(1)
+}()
+
 android {
     namespace "dev.nimbus.nimbus"
     compileSdk 35
@@ -12,7 +34,7 @@ android {
         minSdk 26
         targetSdk 35
         versionCode 1
-        versionName "1.0.0"
+        versionName cargoVersion
     }
 
     buildTypes {
@@ -32,6 +54,10 @@ android {
             useLegacyPackaging = true
         }
     }
+}
+
+dependencies {
+    implementation "org.rustls:rustls-platform-verifier:${rustlsVerifierVersion}"
 }
 
 def repoRoot = file("${rootDir}/../..")

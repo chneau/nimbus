@@ -2141,7 +2141,7 @@ dependencies = [
 
 [[package]]
 name = "nimbus"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "ash",
@@ -2164,6 +2164,7 @@ dependencies = [
  "pollster",
  "qrcode",
  "reqwest",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2",
@@ -2181,7 +2182,7 @@ dependencies = [
 
 [[package]]
 name = "nimbus-media"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ffmpeg-sys-next",
  "libc",
@@ -5063,7 +5064,7 @@ dependencies = [
 
 [[package]]
 name = "xcloud"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "chrono",
  "crossbeam-channel",
