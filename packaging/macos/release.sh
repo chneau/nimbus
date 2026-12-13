@@ -28,6 +28,6 @@ SUMS=target/SHA256SUMS
 
 gh release create "$TAG" "$DMG" "$SUMS" \
   --target "$COMMIT" \
-  --title "Nimbus $VERSION" \
+  --title "$TAG" \
   --generate-notes \
   "$@"

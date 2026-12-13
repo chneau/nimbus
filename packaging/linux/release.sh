@@ -7,13 +7,7 @@ if [ $# -gt 0 ]; then
   TAG="$1"
   shift
 else
-  BASE="v${VERSION}-deck"
-  TAG="$BASE"
-  N=1
-  while [[ -n $(git ls-remote --tags origin "refs/tags/$TAG") ]]; do
-    TAG="${BASE}.${N}"
-    N=$((N + 1))
-  done
+  TAG="v${VERSION}"
 fi
 COMMIT=$(git rev-parse HEAD)
 export NIMBUS_RELEASE_TAG="$TAG"
@@ -63,13 +57,13 @@ done
 if [[ -n "$REMOTE_TAG" ]]; then
   gh release create "$TAG" "${FILES[@]}" \
     --verify-tag \
-    --title "Nimbus ${VERSION} (Steam Deck)" \
+    --title "$TAG" \
     --generate-notes \
     "$@"
 else
   gh release create "$TAG" "${FILES[@]}" \
     --target "$COMMIT" \
-    --title "Nimbus ${VERSION} (Steam Deck)" \
+    --title "$TAG" \
     --generate-notes \
     "$@"
 fi

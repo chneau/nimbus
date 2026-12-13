@@ -31,9 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          LATEST=$( { gh release list --limit 100 --json tagName --jq '.[].tagName'; gh release view latest --json name --jq '.name' 2>/dev/null || true; } | sed -n 's/.*-deck\.\([0-9][0-9]*\).*/\1/p' | sort -n | tail -1 )
-          NEXT=$(( ${LATEST:-0} + 1 ))
-          echo "tag=v${VERSION}-deck.${NEXT}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
 
   build:
     name: ${{ matrix.name }}
@@ -99,7 +97,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: update latest release
+    name: publish versioned release
     needs: [prepare, build]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
     runs-on: ubuntu-latest
@@ -124,10 +122,9 @@ jobs:
           (cd dist/windows && python3 -m zipfile -c ../nimbus-windows-x86_64.zip nimbus.exe)
           (cd dist && sha256sum nimbus-linux-x86_64.tar.gz nimbus-windows-x86_64.zip > SHA256SUMS)
           rm -rf dist/windows
-          if gh release view latest >/dev/null 2>&1; then
-            gh release edit latest --title "$TAG" --notes "Automated build $TAG"
-            gh release upload latest dist/* --clobber
-          else
-            gh release create latest dist/* --title "$TAG" --notes "Automated build $TAG" --target "$GITHUB_SHA" --latest
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; bump the version in Cargo.toml to publish." >&2
+            exit 0
           fi
+          gh release create "$TAG" dist/* --title "$TAG" --notes "Automated build $TAG" --target "$GITHUB_SHA" --latest
 

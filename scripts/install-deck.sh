@@ -15,7 +15,7 @@ Install the latest Nimbus Steam Deck build.
 Usage: install-deck.sh [options]
 
 Options:
-  --version TAG   install a specific release tag (e.g. v0.1.0-deck.21)
+  --version TAG   install a specific release tag (e.g. v1.0.0)
   --no-shortcut   install the binary, icon and desktop entry only
   --stop-steam    stop Steam before updating shortcuts.vdf
   --prefix DIR    install directory (default: ~/Applications)

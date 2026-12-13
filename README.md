@@ -395,7 +395,7 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
 * Doctor system fixes (`pkexec`) require a policy agent; in Gaming Mode the
   request may need to be approved from Desktop Mode or after entering the
   administrator password.
-* Settings → About & updates shows the build tag and commit. Manual checks read GitHub releases for `v0.1.0-deck.N`, verify `SHA256SUMS`, and only replace the current install after explicit confirmation; the running stream is never restarted. Linux/Steam Deck replaces `~/Applications/nimbus`; Windows replaces the running `nimbus.exe`. Arriving builds take effect at the next launch. Release notes open in the browser.
+* Settings → About & updates shows the build tag and commit. Manual checks read the latest `vMAJOR.MINOR.PATCH` GitHub release, verify `SHA256SUMS`, and only replace the current install after explicit confirmation; the running stream is never restarted. Linux/Steam Deck replaces `~/Applications/nimbus`; Windows replaces the running `nimbus.exe`. Arriving builds take effect at the next launch. Release notes open in the browser.
 * Not implemented yet: voice chat (microphone), touch controls, native
   mouse & keyboard input for xCloud titles, multiple accounts, HDR, adaptive
   live bitrate/resolution changes, and native gyro/touchpad remapping.

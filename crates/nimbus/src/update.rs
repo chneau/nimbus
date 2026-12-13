@@ -76,14 +76,14 @@ struct ApiAsset {
     size: u64,
 }
 
-fn deck_number(tag: &str) -> Option<(u64, u64, u64, u64)> {
-    let (version, suffix) = tag.trim_start_matches('v').split_once("-deck.")?;
-    let mut parts = version.split('.');
+fn version_number(tag: &str) -> Option<(u64, u64, u64)> {
+    let version = tag.trim().trim_start_matches('v');
+    let core = version.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
     let patch = parts.next()?.parse().ok()?;
-    let digits: String = suffix.chars().take_while(|c| c.is_ascii_digit()).collect();
-    Some((major, minor, patch, digits.parse().ok()?))
+    Some((major, minor, patch))
 }
 
 fn request_error(error: reqwest::Error) -> String {
@@ -140,17 +140,17 @@ pub async fn check(http: &reqwest::Client) -> Result<Option<Release>, String> {
         .json()
         .await
         .map_err(|e| format!("GitHub response could not be read: {e}"))?;
-    let current = deck_number(BUILD_TAG).unwrap_or((0, 0, 0, 0));
+    let current = version_number(BUILD_TAG).unwrap_or((0, 0, 0));
     let Some(asset_name) = platform_asset() else {
         return Ok(None);
     };
-    let mut latest: Option<((u64, u64, u64, u64), ApiRelease)> = None;
+    let mut latest: Option<((u64, u64, u64), ApiRelease)> = None;
     for release in releases {
         if release.draft || release.prerelease {
             continue;
         }
-        let Some(number) = deck_number(&release.tag_name)
-            .or_else(|| release.name.as_deref().and_then(deck_number))
+        let Some(number) = version_number(&release.tag_name)
+            .or_else(|| release.name.as_deref().and_then(version_number))
         else {
             continue;
         };
