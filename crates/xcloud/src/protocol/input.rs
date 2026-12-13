@@ -81,22 +81,30 @@ pub struct Vibration {
     pub repeat: u8,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServerInput {
-    Vibration(Vibration),
-    VideoSize { width: u32, height: u32 },
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ServerInput {
+    pub video_size: Option<(u32, u32)>,
+    pub vibration: Option<Vibration>,
 }
 
 pub fn parse_server_packet(data: &[u8], version: u8) -> Option<ServerInput> {
-    let (kind, o) = if version >= 8 {
+    let (kind, mut offset) = if version >= 8 {
         let bytes = data.get(0..2)?;
         (u16::from_le_bytes([bytes[0], bytes[1]]), 2)
     } else {
-        (*data.first()? as u16, 1)
+        (u16::from(*data.first()?), 1)
     };
+    let mut input = ServerInput::default();
+    if kind & report::SERVER_METADATA != 0 {
+        let d = data.get(offset..offset + 8)?;
+        let height = u32::from_le_bytes(d[0..4].try_into().ok()?);
+        let width = u32::from_le_bytes(d[4..8].try_into().ok()?);
+        input.video_size = Some((width, height));
+        offset += 8;
+    }
     if kind & report::VIBRATION != 0 {
-        let d = data.get(o..o + 11)?;
-        return Some(ServerInput::Vibration(Vibration {
+        let d = data.get(offset..offset + 11)?;
+        input.vibration = Some(Vibration {
             gamepad_index: d[1],
             left_motor: d[2],
             right_motor: d[3],
@@ -105,15 +113,9 @@ pub fn parse_server_packet(data: &[u8], version: u8) -> Option<ServerInput> {
             duration_ms: u16::from_le_bytes([d[6], d[7]]),
             delay_ms: u16::from_le_bytes([d[8], d[9]]),
             repeat: d[10],
-        }));
+        });
     }
-    if kind & report::SERVER_METADATA != 0 {
-        let d = data.get(o..o + 8)?;
-        let height = u32::from_le_bytes(d[0..4].try_into().ok()?);
-        let width = u32::from_le_bytes(d[4..8].try_into().ok()?);
-        return Some(ServerInput::VideoSize { width, height });
-    }
-    None
+    (input.video_size.is_some() || input.vibration.is_some()).then_some(input)
 }
 
 #[derive(Debug)]

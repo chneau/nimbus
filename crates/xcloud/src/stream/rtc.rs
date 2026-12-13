@@ -18,8 +18,7 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::protocol::input::{
-    FrameMetadata, GamepadState, InputEncoder, KeyEvent, MouseEvent, ServerInput,
-    parse_server_packet,
+    FrameMetadata, GamepadState, InputEncoder, KeyEvent, MouseEvent, parse_server_packet,
 };
 use crate::protocol::messages::{self, MessageEvent};
 
@@ -1058,17 +1057,16 @@ impl Driver {
             Event::ChannelData(d) => match self.channels.kind(d.id) {
                 Some(ChannelKind::Message) => self.on_message(&d.data),
                 Some(ChannelKind::Input) => {
-                    match parse_server_packet(&d.data, self.encoder.version()) {
-                        Some(ServerInput::VideoSize { width, height }) => {
+                    if let Some(input) = parse_server_packet(&d.data, self.encoder.version()) {
+                        if let Some((width, height)) = input.video_size {
                             let _ = self
                                 .sinks
                                 .events
                                 .send(StreamEvent::VideoSize { width, height });
                         }
-                        Some(ServerInput::Vibration(vibration)) => {
+                        if let Some(vibration) = input.vibration {
                             let _ = self.sinks.events.send(StreamEvent::Rumble(vibration));
                         }
-                        None => {}
                     }
                 }
                 Some(ChannelKind::Control) => {

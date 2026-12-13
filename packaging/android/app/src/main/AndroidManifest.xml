@@ -9,7 +9,6 @@
 
     <application
         android:allowBackup="false"
-        android:hasCode="false"
         android:icon="@drawable/nimbus"
         android:label="Nimbus"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">

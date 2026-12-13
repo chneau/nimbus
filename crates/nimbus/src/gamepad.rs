@@ -6,10 +6,18 @@ use std::time::{Duration, Instant};
 
 #[cfg(not(target_os = "android"))]
 use crossbeam_channel::{Receiver, Sender};
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
+use gilrs::LinuxGamepadExt;
+#[cfg(all(not(target_os = "android"), not(target_os = "linux")))]
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Replay, Ticks};
 #[cfg(not(target_os = "android"))]
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs, GilrsBuilder};
+#[cfg(target_os = "linux")]
+use std::fs::{File, OpenOptions};
+#[cfg(target_os = "linux")]
+use std::io::Write;
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
 use winit::event_loop::EventLoopProxy;
 use winit::keyboard::KeyCode;
 use xcloud::protocol::input::{GamepadState, Vibration, button, stick, trigger};
@@ -40,6 +48,163 @@ struct RumbleCommand {
 
 #[cfg(not(target_os = "android"))]
 static RUMBLE: OnceLock<Sender<RumbleCommand>> = OnceLock::new();
+
+#[cfg(target_os = "linux")]
+const EV_FF: u16 = 0x15;
+#[cfg(target_os = "linux")]
+const FF_RUMBLE: u16 = 0x50;
+#[cfg(target_os = "linux")]
+const EVIOCSFF: libc::Ioctl = libc::_IOW::<libc::ff_effect>(b'E' as u32, 0x80);
+#[cfg(target_os = "linux")]
+const EVIOCRMFF: libc::Ioctl = libc::_IOW::<libc::c_int>(b'E' as u32, 0x81);
+
+#[cfg(target_os = "linux")]
+struct RumbleHandle {
+    file: File,
+    effect: i16,
+}
+
+#[cfg(target_os = "linux")]
+impl RumbleHandle {
+    fn open(gilrs: &Gilrs, id: GamepadId) -> Option<Self> {
+        let file = OpenOptions::new()
+            .write(true)
+            .open(gilrs.gamepad(id).devpath())
+            .ok()?;
+        let mut effect = libc::ff_effect {
+            type_: FF_RUMBLE,
+            id: -1,
+            direction: 0,
+            trigger: libc::ff_trigger {
+                button: 0,
+                interval: 0,
+            },
+            replay: libc::ff_replay {
+                length: 0,
+                delay: 0,
+            },
+            u: [0; 4],
+        };
+        let result = unsafe { libc::ioctl(file.as_raw_fd(), EVIOCSFF, &mut effect) };
+        (result == 0).then(|| Self {
+            file,
+            effect: effect.id,
+        })
+    }
+
+    fn play(&mut self, left: u8, right: u8, duration_ms: u16) -> bool {
+        let mut effect = libc::ff_effect {
+            type_: FF_RUMBLE,
+            id: self.effect,
+            direction: 0,
+            trigger: libc::ff_trigger {
+                button: 0,
+                interval: 0,
+            },
+            replay: libc::ff_replay {
+                length: duration_ms,
+                delay: 0,
+            },
+            u: [0; 4],
+        };
+        let rumble = libc::ff_rumble_effect {
+            strong_magnitude: rumble_magnitude(left),
+            weak_magnitude: rumble_magnitude(right),
+        };
+        unsafe {
+            std::ptr::write(std::ptr::addr_of_mut!(effect.u).cast(), rumble);
+        }
+        let result = unsafe { libc::ioctl(self.file.as_raw_fd(), EVIOCSFF, &mut effect) };
+        result == 0 && self.send(1)
+    }
+
+    fn send(&mut self, value: i32) -> bool {
+        let event = libc::input_event {
+            time: libc::timeval {
+                tv_sec: 0,
+                tv_usec: 0,
+            },
+            type_: EV_FF,
+            code: self.effect as u16,
+            value,
+        };
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                std::ptr::addr_of!(event).cast(),
+                std::mem::size_of::<libc::input_event>(),
+            )
+        };
+        self.file.write_all(bytes).is_ok()
+    }
+
+    fn stop(&mut self) {
+        self.send(0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for RumbleHandle {
+    fn drop(&mut self) {
+        self.stop();
+        unsafe {
+            libc::ioctl(self.file.as_raw_fd(), EVIOCRMFF, self.effect as libc::c_int);
+        }
+    }
+}
+
+#[cfg(all(not(target_os = "android"), not(target_os = "linux"), not(windows)))]
+struct RumbleHandle(Effect);
+
+#[cfg(all(not(target_os = "android"), not(target_os = "linux"), not(windows)))]
+impl RumbleHandle {
+    fn gilrs(effect: Effect) -> Self {
+        Self(effect)
+    }
+
+    fn stop(&mut self) {
+        let _ = self.0.stop();
+    }
+}
+
+#[cfg(windows)]
+enum RumbleHandle {
+    Gilrs(Effect),
+    XInput(u32),
+}
+
+#[cfg(windows)]
+impl RumbleHandle {
+    fn gilrs(effect: Effect) -> Self {
+        Self::Gilrs(effect)
+    }
+
+    fn set_xinput(&mut self, left: u8, right: u8) -> bool {
+        let Self::XInput(index) = self else {
+            return false;
+        };
+        xinput_set(*index, left, right);
+        true
+    }
+
+    fn stop(&mut self) {
+        match self {
+            Self::Gilrs(effect) => {
+                let _ = effect.stop();
+            }
+            Self::XInput(index) => xinput_set(*index, 0, 0),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn xinput_set(index: u32, left: u8, right: u8) {
+    use windows::Win32::UI::Input::XboxController::{XINPUT_VIBRATION, XInputSetState};
+    let vibration = XINPUT_VIBRATION {
+        wLeftMotorSpeed: rumble_magnitude(left),
+        wRightMotorSpeed: rumble_magnitude(right),
+    };
+    let _ = unsafe { XInputSetState(index, &vibration) };
+}
 
 #[derive(Debug, Clone)]
 pub struct PadEvent {
@@ -175,7 +340,7 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
     let ignore = IgnoreList::from_env();
     let mut ignored: HashSet<usize> = HashSet::new();
     let mut slots = [None; SLOTS];
-    let mut effects: Vec<(GamepadId, Instant, Effect)> = Vec::new();
+    let mut effects: Vec<(GamepadId, Instant, RumbleHandle)> = Vec::new();
 
     let initial: Vec<GamepadId> = gilrs.gamepads().map(|(id, _)| id).collect();
     for id in initial {
@@ -199,6 +364,9 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
     }
 
     loop {
+        #[cfg(target_os = "linux")]
+        service_rumble(&gilrs, &rumble_rx, &slots, &mut effects);
+        #[cfg(not(target_os = "linux"))]
         service_rumble(&mut gilrs, &rumble_rx, &slots, &mut effects);
         let Some(ev) = gilrs.next_event_blocking(Some(RUMBLE_POLL)) else {
             continue;
@@ -225,6 +393,7 @@ fn reader(proxy: EventLoopProxy<AppEvent>) {
             },
             EventType::Disconnected => {
                 release_slot(&mut slots, ev.id);
+                stop_rumble(&mut effects, ev.id);
                 if ignored.remove(&id) {
                     true
                 } else {
@@ -285,60 +454,133 @@ fn rumble_magnitude(value: u8) -> u16 {
     u16::try_from(u32::from(value) * 65_535 / 100).unwrap_or(u16::MAX)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 fn service_rumble(
-    gilrs: &mut Gilrs,
+    gilrs: &Gilrs,
     rx: &Receiver<RumbleCommand>,
     slots: &[Option<GamepadId>; SLOTS],
-    effects: &mut Vec<(GamepadId, Instant, Effect)>,
+    effects: &mut Vec<(GamepadId, Instant, RumbleHandle)>,
 ) {
     let now = Instant::now();
-    effects.retain(|(_, until, _)| *until > now);
+    effects.retain_mut(|(_, until, handle)| {
+        if *until > now {
+            return true;
+        }
+        handle.stop();
+        false
+    });
     while let Ok(command) = rx.try_recv() {
         let Some(id) = slots.get(usize::from(command.slot)).copied().flatten() else {
             continue;
         };
-        effects.retain(|(effect_id, _, _)| *effect_id != id);
         if command.left == 0 && command.right == 0 {
+            stop_rumble(effects, id);
             continue;
         }
-        if !gilrs.gamepad(id).is_ff_supported() {
+        let duration_ms = command.duration_ms.clamp(20, 10_000);
+        let until = now + Duration::from_millis(u64::from(duration_ms));
+        if let Some((_, playing_until, handle)) = effects
+            .iter_mut()
+            .find(|(effect_id, _, _)| *effect_id == id)
+        {
+            if handle.play(command.left, command.right, duration_ms) {
+                *playing_until = until;
+            }
+            continue;
+        }
+        if let Some(mut handle) = RumbleHandle::open(gilrs, id)
+            && handle.play(command.left, command.right, duration_ms)
+        {
+            effects.push((id, until, handle));
+        }
+    }
+}
+
+#[cfg(all(not(target_os = "android"), not(target_os = "linux")))]
+fn service_rumble(
+    gilrs: &mut Gilrs,
+    rx: &Receiver<RumbleCommand>,
+    slots: &[Option<GamepadId>; SLOTS],
+    effects: &mut Vec<(GamepadId, Instant, RumbleHandle)>,
+) {
+    let now = Instant::now();
+    effects.retain_mut(|(_, until, handle)| {
+        if *until > now {
+            return true;
+        }
+        handle.stop();
+        false
+    });
+    while let Ok(command) = rx.try_recv() {
+        let Some(id) = slots.get(usize::from(command.slot)).copied().flatten() else {
+            continue;
+        };
+        if command.left == 0 && command.right == 0 {
+            stop_rumble(effects, id);
             continue;
         }
         let duration_ms = u32::from(command.duration_ms).clamp(20, 10_000);
-        let ticks = Ticks::from_ms(duration_ms);
-        let effect = EffectBuilder::new()
-            .add_effect(BaseEffect {
-                kind: BaseEffectType::Strong {
-                    magnitude: rumble_magnitude(command.left),
-                },
-                scheduling: Replay {
-                    play_for: ticks,
-                    ..Default::default()
-                },
-                envelope: Default::default(),
-            })
-            .add_effect(BaseEffect {
-                kind: BaseEffectType::Weak {
-                    magnitude: rumble_magnitude(command.right),
-                },
-                scheduling: Replay {
-                    play_for: ticks,
-                    ..Default::default()
-                },
-                envelope: Default::default(),
-            })
-            .gamepads(&[id])
-            .finish(gilrs);
-        if let Ok(effect) = effect
-            && effect.play().is_ok()
-        {
-            effects.push((
-                id,
-                now + Duration::from_millis(u64::from(duration_ms) + 20),
-                effect,
-            ));
+        let until = now + Duration::from_millis(u64::from(duration_ms) + 20);
+        if gilrs.gamepad(id).is_ff_supported() {
+            effects.retain(|(effect_id, _, _)| *effect_id != id);
+            let ticks = Ticks::from_ms(duration_ms);
+            let effect = EffectBuilder::new()
+                .add_effect(BaseEffect {
+                    kind: BaseEffectType::Strong {
+                        magnitude: rumble_magnitude(command.left),
+                    },
+                    scheduling: Replay {
+                        play_for: ticks,
+                        ..Default::default()
+                    },
+                    envelope: Default::default(),
+                })
+                .add_effect(BaseEffect {
+                    kind: BaseEffectType::Weak {
+                        magnitude: rumble_magnitude(command.right),
+                    },
+                    scheduling: Replay {
+                        play_for: ticks,
+                        ..Default::default()
+                    },
+                    envelope: Default::default(),
+                })
+                .gamepads(&[id])
+                .finish(gilrs);
+            if let Ok(effect) = effect
+                && effect.play().is_ok()
+            {
+                effects.push((id, until, RumbleHandle::gilrs(effect)));
+                continue;
+            }
         }
+        #[cfg(windows)]
+        {
+            if let Some((_, playing_until, handle)) = effects
+                .iter_mut()
+                .find(|(effect_id, _, _)| *effect_id == id)
+                && handle.set_xinput(command.left, command.right)
+            {
+                *playing_until = until;
+                continue;
+            }
+            effects.retain(|(effect_id, _, _)| *effect_id != id);
+            xinput_set(u32::from(command.slot), command.left, command.right);
+            effects.push((id, until, RumbleHandle::XInput(u32::from(command.slot))));
+        }
+        #[cfg(not(windows))]
+        effects.retain(|(effect_id, _, _)| *effect_id != id);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn stop_rumble(effects: &mut Vec<(GamepadId, Instant, RumbleHandle)>, id: GamepadId) {
+    if let Some(index) = effects
+        .iter()
+        .position(|(effect_id, _, _)| *effect_id == id)
+    {
+        let (_, _, mut handle) = effects.remove(index);
+        handle.stop();
     }
 }
 
