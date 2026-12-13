@@ -159,6 +159,7 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     present_modes: Vec<wgpu::PresentMode>,
     pub adapter_name: String,
+    pub max_texture_side: u32,
 
     pipeline: wgpu::RenderPipeline,
     rgb_pipeline: wgpu::RenderPipeline,
@@ -574,6 +575,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let max_texture_side = device.limits().max_texture_dimension_2d;
         let dummy = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dummy"),
             size: wgpu::Extent3d {
@@ -622,6 +624,7 @@ impl Renderer {
             config,
             present_modes,
             adapter_name: format!("{} ({:?})", info.name, info.backend),
+            max_texture_side,
             pipeline,
             rgb_pipeline,
             blit_pipeline,

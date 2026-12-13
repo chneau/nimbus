@@ -42,6 +42,28 @@ tasks.register("cargoBuild", Exec) {
     commandLine "cargo", "ndk", "-t", "arm64-v8a", "--platform", "26", "-o", jniDir, "build", "-p", "nimbus", "--lib", "--release"
     inputs.files(fileTree("${repoRoot}/crates"), "${repoRoot}/Cargo.toml", "${repoRoot}/Cargo.lock")
     outputs.dir jniDir
+    doLast {
+        def ndkRoot = android.ndkDirectory ?: System.getenv("ANDROID_NDK_HOME") ?: System.getenv("ANDROID_NDK_ROOT")
+        if (ndkRoot == null) {
+            throw new GradleException("Android NDK directory not found")
+        }
+        def libcxx = null
+        ["linux-x86_64", "darwin-x86_64", "windows-x86_64"].each { tag ->
+            if (libcxx == null) {
+                def candidate = file("${ndkRoot}/toolchains/llvm/prebuilt/${tag}/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so")
+                if (candidate.exists()) {
+                    libcxx = candidate
+                }
+            }
+        }
+        if (libcxx == null) {
+            throw new GradleException("libc++_shared.so not found in the Android NDK")
+        }
+        copy {
+            from libcxx
+            into file("${jniDir}/arm64-v8a")
+        }
+    }
 }
 
 preBuild.dependsOn cargoBuild

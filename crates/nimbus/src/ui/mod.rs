@@ -336,7 +336,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
             time: Some(start.elapsed().as_secs_f64()),
             events: std::mem::take(&mut events),
             focused: true,
-            max_texture_side: Some(8192),
+            max_texture_side: Some(usize::try_from(renderer.max_texture_side).unwrap_or(4096)),
             ..Default::default()
         };
         let keyboard_focus = raw.events.iter().any(|e| {
