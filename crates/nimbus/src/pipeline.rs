@@ -198,8 +198,22 @@ fn video_thread(
     let mut samples: VecDeque<Instant> = VecDeque::new();
     let mut target_next: Option<Instant> = None;
     let mut target_fps = 0u32;
+    let mut last_loop = Instant::now();
 
     loop {
+        let loop_start = Instant::now();
+        let gap_ms = loop_start.duration_since(last_loop).as_secs_f32() * 1000.0;
+        if gap_ms >= 50.0 && !rx.is_empty() {
+            tracing::warn!(
+                stage = "video_loop_gap",
+                gap_ms,
+                queue = rx.len(),
+                waiting_for_keyframe,
+                since_output_ms = last_output.elapsed().as_secs_f32() * 1000.0,
+                "video consumer loop stalled"
+            );
+        }
+        last_loop = loop_start;
         let f = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(f) => f,
             Err(RecvTimeoutError::Timeout) => {
@@ -277,6 +291,11 @@ fn video_thread(
                     tracing::warn!(
                         stage = "avcodec_send/receive",
                         ms,
+                        queue = rx.len(),
+                        queue_wait_ms = decode_start
+                            .saturating_duration_since(f.arrival)
+                            .as_secs_f32()
+                            * 1000.0,
                         width = frame.width,
                         height = frame.height,
                         backend = dec.backend(),
@@ -346,6 +365,7 @@ fn video_thread(
                 if target_skipped {
                     continue;
                 }
+                let put_start = Instant::now();
                 let replaced = mailbox.put(DecodedPicture {
                     frame,
                     rtp_timestamp: f.rtp_timestamp,
@@ -353,6 +373,14 @@ fn video_thread(
                     decode_start,
                     decoded,
                 });
+                let put_ms = put_start.elapsed().as_secs_f32() * 1000.0;
+                if put_ms >= 5.0 {
+                    tracing::warn!(
+                        stage = "mailbox_put",
+                        ms = put_ms,
+                        "video consumer stage slow"
+                    );
+                }
                 if replaced {
                     stats.lock().skipped_frames += 1;
                 }

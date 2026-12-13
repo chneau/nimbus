@@ -212,6 +212,18 @@ impl Drop for VideoReceiver {
 }
 
 impl VideoReceiver {
+    pub fn len(&self) -> usize {
+        self.queue
+            .frames
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn recv_timeout(&self, timeout: Duration) -> Result<EncodedVideoFrame, RecvTimeoutError> {
         let mut frames = self
             .queue
