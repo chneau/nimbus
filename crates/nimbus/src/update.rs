@@ -17,17 +17,32 @@ pub const BUILD_COMMIT: &str = match option_env!("NIMBUS_BUILD_COMMIT") {
 };
 
 const RELEASES_URL: &str = "https://api.github.com/repos/chneau/nimbus/releases?per_page=30";
-const TARBALL_NAME: &str = "nimbus-linux-x86_64.tar.gz";
+const LINUX_ASSET_NAME: &str = "nimbus-linux-x86_64.tar.gz";
+const WINDOWS_ASSET_NAME: &str = "nimbus-windows-x86_64.zip";
 const CHECKSUMS_NAME: &str = "SHA256SUMS";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_UPDATE_BINARY: u64 = 512 * 1024 * 1024;
+
+pub const CAN_INSTALL: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+    || cfg!(all(target_os = "windows", target_arch = "x86_64"));
+
+fn platform_asset() -> Option<&'static str> {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some(LINUX_ASSET_NAME)
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some(WINDOWS_ASSET_NAME)
+    } else {
+        None
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Release {
     pub tag: String,
     pub name: String,
     pub notes_url: String,
-    pub tarball_url: String,
+    pub asset_name: String,
+    pub asset_url: String,
     pub checksums_url: String,
     pub size: u64,
 }
@@ -89,12 +104,12 @@ fn status_error(status: reqwest::StatusCode) -> String {
     }
 }
 
-fn release_from_api(release: ApiRelease) -> Result<Release, String> {
-    let tarball = release
+fn release_from_api(release: ApiRelease, asset_name: &str) -> Result<Release, String> {
+    let asset = release
         .assets
         .iter()
-        .find(|asset| asset.name == TARBALL_NAME)
-        .ok_or_else(|| format!("Release {} has no {TARBALL_NAME}.", release.tag_name))?;
+        .find(|asset| asset.name == asset_name)
+        .ok_or_else(|| format!("Release {} has no {asset_name}.", release.tag_name))?;
     let checksums = release
         .assets
         .iter()
@@ -104,9 +119,10 @@ fn release_from_api(release: ApiRelease) -> Result<Release, String> {
         tag: release.tag_name.clone(),
         name: release.name.unwrap_or_else(|| release.tag_name.clone()),
         notes_url: release.html_url,
-        tarball_url: tarball.browser_download_url.clone(),
+        asset_name: asset_name.to_owned(),
+        asset_url: asset.browser_download_url.clone(),
         checksums_url: checksums.browser_download_url.clone(),
-        size: tarball.size,
+        size: asset.size,
     })
 }
 
@@ -125,6 +141,9 @@ pub async fn check(http: &reqwest::Client) -> Result<Option<Release>, String> {
         .await
         .map_err(|e| format!("GitHub response could not be read: {e}"))?;
     let current = deck_number(BUILD_TAG).unwrap_or((0, 0, 0, 0));
+    let Some(asset_name) = platform_asset() else {
+        return Ok(None);
+    };
     let mut latest: Option<((u64, u64, u64, u64), ApiRelease)> = None;
     for release in releases {
         if release.draft || release.prerelease {
@@ -145,7 +164,7 @@ pub async fn check(http: &reqwest::Client) -> Result<Option<Release>, String> {
     if number <= current {
         return Ok(None);
     }
-    release_from_api(release).map(Some)
+    release_from_api(release, asset_name).map(Some)
 }
 
 fn safe_tag(tag: &str) -> String {
@@ -202,15 +221,16 @@ async fn download(client: &reqwest::Client, url: &str, path: &Path) -> Result<St
     Ok(hash)
 }
 
-fn expected_checksum(checksums: &str) -> Option<String> {
+fn expected_checksum(checksums: &str, asset_name: &str) -> Option<String> {
     checksums.lines().find_map(|line| {
         let mut fields = line.split_whitespace();
         let hash = fields.next()?;
         let name = fields.next()?.trim_start_matches('*');
-        (name == TARBALL_NAME).then(|| hash.to_ascii_lowercase())
+        (name == asset_name).then(|| hash.to_ascii_lowercase())
     })
 }
 
+#[cfg(not(windows))]
 fn extract_binary(archive: &Path, staging: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(staging)
         .map_err(|e| format!("Could not create staging directory: {e}"))?;
@@ -258,15 +278,59 @@ fn extract_binary(archive: &Path, staging: &Path) -> Result<PathBuf, String> {
     Err("Update archive has no nimbus binary".to_owned())
 }
 
-fn install_dir() -> Result<PathBuf, String> {
-    if let Some(base) = std::env::var_os("NIMBUS_HOME") {
-        return Ok(PathBuf::from(base).join("Applications").join("nimbus"));
+#[cfg(windows)]
+fn extract_binary(archive: &Path, staging: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(staging)
+        .map_err(|e| format!("Could not create staging directory: {e}"))?;
+    let file =
+        std::fs::File::open(archive).map_err(|e| format!("Could not open update archive: {e}"))?;
+    let mut zip =
+        zip::ZipArchive::new(file).map_err(|e| format!("Could not read update archive: {e}"))?;
+    let mut entry = zip
+        .by_name("nimbus.exe")
+        .map_err(|e| format!("Could not find nimbus.exe in update archive: {e}"))?;
+    let size = entry.size();
+    if !(4096..=MAX_UPDATE_BINARY).contains(&size) {
+        return Err(format!("Update binary has an invalid size: {size} bytes."));
     }
-    let dirs = directories::BaseDirs::new()
-        .ok_or_else(|| "Could not locate the home directory.".to_owned())?;
-    Ok(dirs.home_dir().join("Applications").join("nimbus"))
+    let output = staging.join("nimbus.exe");
+    let mut file = std::fs::File::create(&output)
+        .map_err(|e| format!("Could not create installed binary: {e}"))?;
+    std::io::copy(&mut entry, &mut file)
+        .map_err(|e| format!("Could not extract installed binary: {e}"))?;
+    file.sync_all()
+        .map_err(|e| format!("Could not flush installed binary: {e}"))?;
+    let mut magic = [0u8; 2];
+    std::fs::File::open(&output)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .map_err(|e| format!("Could not validate installed binary: {e}"))?;
+    if magic != *b"MZ" {
+        return Err("Update binary is not a Windows executable.".into());
+    }
+    Ok(output)
 }
 
+fn install_dir() -> Result<PathBuf, String> {
+    if let Some(base) = std::env::var_os("NIMBUS_HOME") {
+        #[cfg(windows)]
+        return Ok(PathBuf::from(base).join("nimbus.exe"));
+        #[cfg(not(windows))]
+        return Ok(PathBuf::from(base).join("Applications").join("nimbus"));
+    }
+    #[cfg(windows)]
+    {
+        return std::env::current_exe()
+            .map_err(|e| format!("Could not locate the running Nimbus executable: {e}"));
+    }
+    #[cfg(not(windows))]
+    {
+        let dirs = directories::BaseDirs::new()
+            .ok_or_else(|| "Could not locate the home directory.".to_owned())?;
+        Ok(dirs.home_dir().join("Applications").join("nimbus"))
+    }
+}
+
+#[cfg(not(windows))]
 fn install_binary(source: &Path, target: &Path) -> Result<(), String> {
     let parent = target
         .parent()
@@ -293,9 +357,66 @@ fn install_binary(source: &Path, target: &Path) -> Result<(), String> {
     result
 }
 
+#[cfg(windows)]
+fn install_binary(source: &Path, target: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    let parent = target
+        .parent()
+        .ok_or_else(|| "Invalid install path.".to_owned())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|e| format!("Could not create install directory: {e}"))?;
+    let pid = std::process::id();
+    let staged = parent.join(format!(".nimbus.new-{pid}"));
+    let previous = parent.join(format!(".nimbus.old-{pid}.exe"));
+    let script = parent.join(format!(".nimbus-update-{pid}.cmd"));
+    let _ = std::fs::remove_file(&staged);
+    let _ = std::fs::remove_file(&previous);
+    std::fs::copy(source, &staged).map_err(|e| format!("Could not stage new binary: {e}"))?;
+    if let Ok(entries) = std::fs::read_dir(parent) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(".nimbus.old-") && entry.path() != previous {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    if std::fs::rename(target, &previous).is_ok() {
+        return match std::fs::rename(&staged, target) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = std::fs::rename(&previous, target);
+                let _ = std::fs::remove_file(&staged);
+                Err(format!("Could not replace {}: {error}", target.display()))
+            }
+        };
+    }
+    let content = format!(
+        "@echo off\r\nsetlocal\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul\r\nif not errorlevel 1 (\r\n  timeout /t 1 /nobreak >nul\r\n  goto wait\r\n)\r\nmove /Y \"{}\" \"{}\" >nul\r\nif errorlevel 1 (\r\n  del \"{}\" >nul 2>&1\r\n  del \"%~f0\" >nul 2>&1\r\n  exit /b 1\r\n)\r\nstart \"\" \"{}\"\r\ndel \"%~f0\" >nul 2>&1\r\n",
+        staged.display(),
+        target.display(),
+        staged.display(),
+        target.display()
+    );
+    std::fs::write(&script, content).map_err(|e| format!("Could not stage update script: {e}"))?;
+    let result = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg(&script)
+        .creation_flags(0x08000000 | 0x00000008)
+        .spawn();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+        let _ = std::fs::remove_file(&script);
+    }
+    result
+        .map(|_| ())
+        .map_err(|e| format!("Could not start update helper: {e}"))
+}
+
 pub async fn install(release: &Release, cache: &Path) -> Result<PathBuf, String> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        return Err("Deck builds can only be installed on Linux/Steam Deck.".into());
+    if !CAN_INSTALL {
+        return Err("Updates can only be installed on Linux/Steam Deck and Windows.".into());
     }
     let client = reqwest::Client::builder()
         .user_agent(concat!("Nimbus/", env!("CARGO_PKG_VERSION")))
@@ -310,9 +431,9 @@ pub async fn install(release: &Release, cache: &Path) -> Result<PathBuf, String>
         .await
         .map_err(|e| format!("Could not create update directory: {e}"))?;
     let result: Result<PathBuf, String> = async {
-        let archive = directory.join(TARBALL_NAME);
-        let pending = directory.join(format!(".{TARBALL_NAME}.part"));
-        let actual = match download(&client, &release.tarball_url, &pending).await {
+        let archive = directory.join(&release.asset_name);
+        let pending = directory.join(format!(".{}.part", release.asset_name));
+        let actual = match download(&client, &release.asset_url, &pending).await {
             Ok(hash) => hash,
             Err(e) => {
                 let _ = tokio::fs::remove_file(&pending).await;
@@ -326,8 +447,12 @@ pub async fn install(release: &Release, cache: &Path) -> Result<PathBuf, String>
                 return Err(e);
             }
         };
-        let expected = expected_checksum(&checksums)
-            .ok_or_else(|| format!("{CHECKSUMS_NAME} has no checksum for {TARBALL_NAME}."))?;
+        let expected = expected_checksum(&checksums, &release.asset_name).ok_or_else(|| {
+            format!(
+                "{CHECKSUMS_NAME} has no checksum for {}.",
+                release.asset_name
+            )
+        })?;
         if actual != expected {
             let _ = tokio::fs::remove_file(&pending).await;
             return Err("Downloaded update failed SHA-256 verification.".into());

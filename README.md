@@ -395,7 +395,7 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
 * Doctor system fixes (`pkexec`) require a policy agent; in Gaming Mode the
   request may need to be approved from Desktop Mode or after entering the
   administrator password.
-* Settings → About & updates shows the build tag and commit. Manual checks read GitHub releases for `v0.1.0-deck.N`, verify `SHA256SUMS`, and only replace `~/Applications/nimbus` after explicit confirmation; the running stream is never restarted. Arriving builds take effect at the next launch. Release notes open in the browser.
+* Settings → About & updates shows the build tag and commit. Manual checks read GitHub releases for `v0.1.0-deck.N`, verify `SHA256SUMS`, and only replace the current install after explicit confirmation; the running stream is never restarted. Linux/Steam Deck replaces `~/Applications/nimbus`; Windows replaces the running `nimbus.exe`. Arriving builds take effect at the next launch. Release notes open in the browser.
 * Not implemented yet: voice chat (microphone), touch controls, native
   mouse & keyboard input for xCloud titles, multiple accounts, HDR, adaptive
   live bitrate/resolution changes, and native gyro/touchpad remapping.
@@ -414,8 +414,8 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   available, with bundled OpenH264 CPU fallback. Its Low latency preset prefers
   Mailbox, FifoRelaxed, Immediate, then Fifo because Windows Vulkan does not
   expose Mailbox. Settings → Advanced can force
-  software decode.
-  Self-update is supported only for the Linux/Steam Deck build.
+  software decode. Windows self-update downloads the release ZIP, verifies
+  `SHA256SUMS`, and replaces the running `nimbus.exe`; restart Nimbus to use it.
 * The Steam Deck still uses FFmpeg (H.264 + VA-API only). The DMA-BUF import
   path requires `VULKAN_EXTERNAL_MEMORY_DMA_BUF` plus
   `VK_KHR_external_semaphore_fd`; when they are present the decoder imports one

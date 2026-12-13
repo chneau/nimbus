@@ -1342,7 +1342,7 @@ impl SettingsUi {
             ui.label(RichText::new(format!("GPU: {}", self.renderer_info)).color(TEXT_DIM));
             ui.label(
                 RichText::new(
-                    "Updates are checked against GitHub releases, SHA-256 verified, and installed only after confirmation. Linux/Steam Deck can replace the running install; Windows and macOS use the published installer.",
+                    "Updates are checked against GitHub releases, SHA-256 verified, and installed only after confirmation. Linux/Steam Deck and Windows can replace the running install; macOS uses the published installer.",
                 )
                 .color(TEXT_DIM),
             );
@@ -1386,7 +1386,7 @@ impl SettingsUi {
                         if focus_button(ui, "View release notes").clicked() {
                             self.open_release = Some(release.notes_url.clone());
                         }
-                        if cfg!(target_os = "linux") {
+                        if update::CAN_INSTALL {
                             if focus_button(ui, "Download & install").clicked() {
                                 self.prepare_update = true;
                             }
@@ -1406,7 +1406,7 @@ impl SettingsUi {
                 UpdateState::Confirm(release) => {
                     ui.label(
                         RichText::new(format!(
-                            "Install {} over ~/Applications/nimbus?",
+                            "Install {} over the current Nimbus install?",
                             release.tag
                         ))
                         .color(ACCENT_BRIGHT),
