@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://cdn.jsdelivr
 Download the arm64 APK:
 
 ```sh
-curl -L -o nimbus.apk https://github.com/chneau/nimbus/releases/download/v0.1.0-android.1/nimbus-android-arm64.apk
+curl -L -o nimbus.apk https://github.com/chneau/nimbus/releases/latest/download/nimbus-android-arm64.apk
 ```
 
 Or build it locally with the Android SDK/NDK and Gradle:
