@@ -17,17 +17,23 @@ pub const BUILD_COMMIT: &str = match option_env!("NIMBUS_BUILD_COMMIT") {
 };
 
 const RELEASES_URL: &str = "https://api.github.com/repos/chneau/nimbus/releases?per_page=30";
-const LINUX_ASSET_NAME: &str = "nimbus-linux-x86_64.tar.gz";
+const LINUX_X86_64_ASSET_NAME: &str = "nimbus-linux-x86_64.tar.gz";
+const LINUX_AARCH64_ASSET_NAME: &str = "nimbus-linux-aarch64.tar.gz";
+const LINUX_ASSET_NAME: &str = if cfg!(target_arch = "aarch64") {
+    LINUX_AARCH64_ASSET_NAME
+} else {
+    LINUX_X86_64_ASSET_NAME
+};
 const WINDOWS_ASSET_NAME: &str = "nimbus-windows-x86_64.zip";
 const CHECKSUMS_NAME: &str = "SHA256SUMS";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_UPDATE_BINARY: u64 = 512 * 1024 * 1024;
 
-pub const CAN_INSTALL: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"))
-    || cfg!(all(target_os = "windows", target_arch = "x86_64"));
+pub const CAN_INSTALL: bool =
+    cfg!(target_os = "linux") || cfg!(all(target_os = "windows", target_arch = "x86_64"));
 
 fn platform_asset() -> Option<&'static str> {
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if cfg!(target_os = "linux") {
         Some(LINUX_ASSET_NAME)
     } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
         Some(WINDOWS_ASSET_NAME)

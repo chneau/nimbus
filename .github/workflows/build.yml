@@ -43,15 +43,23 @@ jobs:
         include:
           - name: linux-x86_64
             os: ubuntu-latest
+            arch: x86_64
             artifact: linux-x86_64
+            ffmpeg_dir: .deps/ffmpeg-linux-x64
+            path: target/release/nimbus
+          - name: linux-aarch64
+            os: ubuntu-22.04-arm
+            arch: aarch64
+            artifact: linux-aarch64
+            ffmpeg_dir: .deps/ffmpeg-linux-aarch64
             path: target/release/nimbus
           - name: windows-x86_64
             os: windows-latest
+            arch: x86_64
             artifact: windows-x86_64
             path: target/release/nimbus.exe
 
     env:
-      FFMPEG_DIR: ${{ github.workspace }}/.deps/ffmpeg-linux-x64
       NIMBUS_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       NIMBUS_RELEASE_COMMIT: ${{ github.sha }}
 
@@ -68,7 +76,11 @@ jobs:
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libva-dev libdrm-dev nasm pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libva-dev libdrm-dev pkg-config
+
+      - name: Install Linux x86_64 assembler
+        if: runner.os == 'Linux' && matrix.arch == 'x86_64'
+        run: sudo apt-get install -y nasm
 
       - name: Install NASM
         if: runner.os == 'Windows'
@@ -76,12 +88,16 @@ jobs:
           choco install nasm -y
           echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append
 
+      - name: Set FFmpeg directory
+        if: runner.os == 'Linux'
+        run: echo "FFMPEG_DIR=${{ github.workspace }}/${{ matrix.ffmpeg_dir }}" >> "$GITHUB_ENV"
+
       - name: Cache static FFmpeg
         if: runner.os == 'Linux'
         uses: actions/cache@v4
         with:
-          path: .deps/ffmpeg-linux-x64
-          key: ffmpeg-linux-x64-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+          path: ${{ matrix.ffmpeg_dir }}
+          key: ${{ matrix.artifact }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
 
       - name: Build static FFmpeg
         if: runner.os == 'Linux'
@@ -169,10 +185,11 @@ jobs:
           TAG="${{ needs.prepare.outputs.tag }}"
           mkdir -p dist/windows
           tar -C artifacts/nimbus-linux-x86_64 -czf dist/nimbus-linux-x86_64.tar.gz nimbus
+          tar -C artifacts/nimbus-linux-aarch64 -czf dist/nimbus-linux-aarch64.tar.gz nimbus
           cp artifacts/nimbus-windows-x86_64/nimbus.exe dist/windows/nimbus.exe
           (cd dist/windows && python3 -m zipfile -c ../nimbus-windows-x86_64.zip nimbus.exe)
           cp artifacts/nimbus-android-arm64/app-debug.apk dist/nimbus-android-arm64.apk
-          (cd dist && sha256sum nimbus-linux-x86_64.tar.gz nimbus-windows-x86_64.zip nimbus-android-arm64.apk > SHA256SUMS)
+          (cd dist && sha256sum nimbus-linux-x86_64.tar.gz nimbus-linux-aarch64.tar.gz nimbus-windows-x86_64.zip nimbus-android-arm64.apk > SHA256SUMS)
           rm -rf dist/windows
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; bump the version in Cargo.toml to publish." >&2

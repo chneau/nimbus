@@ -2,7 +2,11 @@
 set -euo pipefail
 
 REPO="chneau/nimbus"
-ASSET="nimbus-linux-x86_64.tar.gz"
+case "$(uname -m)" in
+    aarch64 | arm64) ASSET="nimbus-linux-aarch64.tar.gz" ;;
+    x86_64 | amd64) ASSET="nimbus-linux-x86_64.tar.gz" ;;
+    *) ASSET="" ;;
+esac
 VERSION=""
 PREFIX="${HOME}/Applications"
 NO_SHORTCUT=0
@@ -10,7 +14,7 @@ STOP_STEAM=0
 
 usage() {
     cat <<'USAGE'
-Install the latest Nimbus Steam Deck build.
+Install the latest Nimbus Steam Deck / Linux build.
 
 Usage: install-deck.sh [options]
 
@@ -58,6 +62,7 @@ while (($#)); do
     esac
 done
 
+[[ -n "$ASSET" ]] || die "unsupported architecture: $(uname -m)"
 PREFIX=$(python3 -c 'import os,sys; print(os.path.abspath(os.path.expanduser(sys.argv[1])))' "$PREFIX")
 HOME=$(python3 -c 'import os; print(os.path.abspath(os.path.expanduser("~")))')
 BIN="$PREFIX/nimbus"

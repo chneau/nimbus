@@ -2,8 +2,8 @@
 
 A native, low-latency **Xbox Remote Play** (stream from your own console) and
 **Xbox Cloud Gaming** (xCloud / Game Pass) client for **Apple Silicon Macs**,
-**Steam Deck / x86_64 Linux**, **Windows x86_64**, and **Android arm64**,
-written in Rust.
+**Steam Deck / x86_64 and arm64 Linux**, **Windows x86_64**, and
+**Android arm64**, written in Rust.
 
 Inspired by [Greenlight](https://github.com/unknownskl/greenlight), but instead
 of wrapping the web player in Electron, every stage of the pipeline is native
@@ -23,13 +23,15 @@ controller events (gilrs, own thread) ─► input packets (sent immediately, no
 curl -fsSL https://cdn.jsdelivr.net/gh/chneau/nimbus@main/scripts/install-macos.sh | bash
 ```
 
-**Steam Deck / x86_64 Linux**
+**Steam Deck / Linux (x86_64 and arm64)**
 
 ```sh
 curl -fsSL https://cdn.jsdelivr.net/gh/chneau/nimbus@main/scripts/install-deck.sh | bash
 ```
 
-Close Steam before installing on a Steam Deck.
+Close Steam before installing on a Steam Deck. The installer detects the host
+architecture and selects `nimbus-linux-x86_64.tar.gz` or
+`nimbus-linux-aarch64.tar.gz`.
 
 **Windows x86_64**
 
@@ -134,7 +136,9 @@ Runtime work, grouped by where it removes latency or jitter:
   optimized in dev so decode/network latency is representative while
   developing.
 * Linux builds use a static FFmpeg (H.264 + VA-API); no FFmpeg is linked on
-  macOS. The Deck build runs in a pinned Ubuntu 22.04 container.
+  macOS. The Deck build runs in a pinned Ubuntu 22.04 container; arm64 Linux
+  builds natively on an Ubuntu 22.04 arm64 runner, with VA-API when the
+  platform exposes it.
 * SteamOS pins the UI scale to 1 for the 1280×800 panel, so no scale-factor
   environment variable is needed.
 
@@ -217,7 +221,7 @@ self-contained.
 | `mise run dmg:macos` | `target/Nimbus-<version>-macos-arm64.dmg` (drag-to-Applications installer) |
 | `mise run release:macos` | build the DMG and publish GitHub release `v<version>` with generated notes (`--draft` / `--prerelease` pass through) |
 | `mise run deck:build` | Steam Deck (x86_64 Linux) release in Docker → `target/deck/` |
-| `mise run release:deck` | build and publish the Steam Deck tarball as a GitHub release (optional tag; defaults to the next `v<version>-deck[.N]`) |
+| `mise run release:deck` | build and publish the Steam Deck tarball as a GitHub release (optional tag; defaults to `v<version>`) |
 | `mise run ffmpeg` / `setup` | Linux build only: static FFmpeg (H.264 + VA-API); a no-op elsewhere |
 | `mise run windows:build` | native Windows release ZIP under `target/windows/` |
 | `mise run windows:release` | publish the Windows ZIP and checksum to GitHub |
@@ -243,12 +247,14 @@ container. If no Media Foundation hardware decoder is available, OpenH264
 CPU decode is used; Settings → Advanced can force it. VA-API/DMA-BUF and the
 SteamOS-specific Doctor actions do not apply.
 
-### Steam Deck
+### Steam Deck and arm64 Linux
 
-This fork also ships **prebuilt Deck binaries**: grab
-`nimbus-linux-x86_64.tar.gz` from
+This fork ships **prebuilt Linux binaries**: grab
+`nimbus-linux-x86_64.tar.gz` or `nimbus-linux-aarch64.tar.gz` from
 [Releases](https://github.com/chneau/nimbus/releases), or build the same
-artifact with `mise run deck:build`.
+x86_64 artifact with `mise run deck:build`. The arm64 build runs natively on
+GitHub's `ubuntu-22.04-arm` runner and uses the same static FFmpeg + VA-API
+path.
 
 ### Steam Deck installer details
 

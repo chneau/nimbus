@@ -1,6 +1,9 @@
 #[cfg(not(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "linux", target_arch = "x86_64"),
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
     all(target_os = "windows", target_arch = "x86_64"),
     all(
         target_os = "android",
@@ -8,7 +11,7 @@
     ),
 )))]
 compile_error!(
-    "Nimbus supports Apple Silicon Macs, x86_64 Linux/Steam Deck, x86_64 Windows, and arm64 Android."
+    "Nimbus supports Apple Silicon Macs, x86_64/arm64 Linux, x86_64 Windows, and arm64 Android."
 );
 
 pub mod audio;
