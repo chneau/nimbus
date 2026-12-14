@@ -498,25 +498,6 @@ fn audio_thread(
         if muted {
             continue;
         }
-        let gap = match (last_timestamp, last_frames) {
-            (Some(previous), frames) if frames > 0 => {
-                let delta = p.rtp_timestamp.wrapping_sub(previous) as i64;
-                (delta > frames as i64 + 48).then_some((delta - frames as i64) as usize)
-            }
-            _ => None,
-        };
-        last_timestamp = Some(p.rtp_timestamp);
-        pcm.clear();
-        if let Some(gap) = gap {
-            pcm.resize(gap.min(24_000) * 2, 0.0);
-        }
-        if let Err(e) = dec.decode(&p.data, &mut pcm) {
-            stats.decode_error();
-            tracing::debug!("opus: {e}");
-            continue;
-        }
-        stats.decoded();
-        last_frames = pcm.len() / 2 - gap.unwrap_or(0).min(24_000);
         if out.as_ref().is_some_and(AudioOut::failed) {
             stats.closed();
             out = None;
@@ -532,8 +513,31 @@ fn audio_thread(
                 }
             }
         }
-        if let Some(o) = &mut out {
-            o.push(&pcm);
+        let gap = match (last_timestamp, last_frames) {
+            (Some(previous), frames) if frames > 0 => {
+                let delta = p.rtp_timestamp.wrapping_sub(previous) as i64;
+                (delta > frames as i64 + 48 && delta <= frames as i64 + 24_000)
+                    .then_some((delta - frames as i64) as usize)
+            }
+            _ => None,
+        };
+        pcm.clear();
+        if let Some(gap) = gap {
+            pcm.resize(gap * 2, 0.0);
+        }
+        match dec.decode(&p.data, &mut pcm) {
+            Ok(_) => {
+                last_timestamp = Some(p.rtp_timestamp);
+                stats.decoded();
+                last_frames = pcm.len() / 2 - gap.unwrap_or(0);
+                if let Some(o) = &mut out {
+                    o.push(&pcm);
+                }
+            }
+            Err(e) => {
+                stats.decode_error();
+                tracing::debug!("opus: {e}");
+            }
         }
     }
     stats.closed();
