@@ -323,8 +323,10 @@ Plain `cargo …` commands work too inside a mise-activated shell.
 
 ### Windows
 
-Windows prefers the Media Foundation hardware H.264 decoder in low-latency mode,
-with the bundled OpenH264 decoder as fallback. It needs the Rust MSVC toolchain
+Windows prefers the Media Foundation H.264 decoder in low-latency mode with
+D3D11/DXVA hardware acceleration when available, falling back to Media
+Foundation software decode and then the bundled OpenH264 decoder. It needs the
+Rust MSVC toolchain
 plus `nasm` for the decoder build. Install `nasm` (for example
 `choco install nasm`) and make it available on `PATH`. In PowerShell:
 
@@ -418,7 +420,7 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 | Max bitrate | `b=AS` cap for slow connections; Unlimited by default (1440p uses a 30 Mbps cap unless overridden) |
 | Preset | Low latency (playout off, mailbox, sharpening 0), Balanced (50 ms, mailbox, 0.35), Smooth (80 ms, V-Sync, 0.45) |
 | Playout buffer | 0–150 ms in 5 ms steps; 0 disables it. `NIMBUS_PLAYOUT_MS` overrides it at stream start |
-| Presentation | Low latency (mailbox when available, else V-Sync with one frame in flight), V-Sync (two frames, smoothest), Immediate (lowest latency, may tear) |
+| Presentation | Low latency (mailbox when available, else immediate on Windows Vulkan, else V-Sync with one frame in flight), V-Sync (two frames, smoothest), Immediate (lowest latency, may tear) |
 | Forced presentation FPS | Off (auto) / 24 / 30 / 40 / 60; decode continues, presentation is paced to the target |
 | Upscaling | Off, or FSR1-style EASU + RCAS when the stream is smaller than the display; applies live |
 | Sharpening | contrast-adaptive sharpening strength; RCAS strength when upscaling |
@@ -509,10 +511,12 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   options are grouped separately; zero-copy and start-fullscreen are next-stream
   / next-launch settings, while playout, presentation, forced FPS, upscaling
   and sharpening apply live.
-* Windows uses Media Foundation hardware H.264 decode in low-latency mode when
-  available, with bundled OpenH264 CPU fallback. Its Low latency preset prefers
-  Mailbox, FifoRelaxed, Immediate, then Fifo because Windows Vulkan does not
-  expose Mailbox. Settings → Advanced can force
+* Windows uses Media Foundation H.264 decode in low-latency mode with
+  D3D11/DXVA hardware acceleration when available, falling back to Media
+  Foundation software decode and then bundled OpenH264 CPU decode. Its Low
+  latency preset prefers Mailbox, then Immediate on Windows Vulkan (which does not
+  expose Mailbox), then FifoRelaxed and Fifo; choose V-Sync to avoid tearing.
+  Settings → Advanced can force
   software decode. Windows self-update downloads the release ZIP, verifies
   `SHA256SUMS`, and replaces the running `nimbus.exe`; restart Nimbus to use it.
 * The Steam Deck still uses FFmpeg (H.264 + VA-API only). The DMA-BUF import

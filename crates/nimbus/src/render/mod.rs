@@ -208,7 +208,7 @@ fn pick_present_mode(pref: PresentPref, available: &[wgpu::PresentMode]) -> wgpu
     use wgpu::PresentMode as P;
     let wanted: &[P] = match pref {
         PresentPref::LowLatency if cfg!(target_os = "windows") => {
-            &[P::Mailbox, P::FifoRelaxed, P::Immediate, P::Fifo]
+            &[P::Mailbox, P::Immediate, P::FifoRelaxed, P::Fifo]
         }
         PresentPref::LowLatency => &[P::Mailbox, P::FifoRelaxed, P::Fifo],
         PresentPref::VSync => &[P::Fifo],
