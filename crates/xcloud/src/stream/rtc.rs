@@ -27,6 +27,7 @@ const GAMEPAD_HEARTBEAT: Duration = Duration::from_millis(8);
 const KEYFRAME_REQUEST_MIN_INTERVAL: Duration = Duration::from_millis(500);
 const PLAYOUT_MAX: Duration = Duration::from_millis(150);
 const PLAYOUT_STEP: Duration = Duration::from_millis(20);
+const PLAYOUT_SMOOTH: Duration = Duration::from_millis(2);
 const PLAYOUT_DECAY: Duration = Duration::from_millis(5);
 const PLAYOUT_ADJUST_INTERVAL: Duration = Duration::from_millis(500);
 const PLAYOUT_DECAY_INTERVAL: Duration = Duration::from_secs(2);
@@ -203,6 +204,7 @@ struct QueuedVideo {
 struct PlayoutBuffer {
     queue: VecDeque<QueuedVideo>,
     target: Duration,
+    desired: Duration,
     floor: Duration,
     max: Duration,
     enabled: bool,
@@ -225,6 +227,7 @@ impl PlayoutBuffer {
         Self {
             queue: VecDeque::new(),
             target,
+            desired: target,
             floor: target,
             max,
             enabled: !target.is_zero(),
@@ -263,6 +266,7 @@ impl PlayoutBuffer {
             let old = self.target;
             self.enabled = true;
             self.target = target;
+            self.desired = target;
             self.floor = target;
             self.max = PLAYOUT_MAX.max(target);
             if target > old {
@@ -305,12 +309,13 @@ impl PlayoutBuffer {
         if now.duration_since(self.last_adjust) < PLAYOUT_ADJUST_INTERVAL {
             return;
         }
-        let next = (self.target + PLAYOUT_STEP).min(self.max);
-        if next > self.target {
-            self.target = next;
+        let next = (self.desired + PLAYOUT_STEP).min(self.max);
+        if next > self.desired {
+            self.desired = next;
             self.last_adjust = now;
-            tracing::debug!(
-                buffer_ms = self.buffer_ms(),
+            tracing::info!(
+                applied_ms = self.buffer_ms(),
+                desired_ms = self.desired.as_secs_f32() * 1000.0,
                 jitter_ms = self.jitter_ms,
                 "playout delay increased"
             );
@@ -322,11 +327,12 @@ impl PlayoutBuffer {
             return;
         }
         if let Some(next) = self
-            .target
+            .desired
             .checked_sub(PLAYOUT_DECAY)
             .map(|d| d.max(self.floor))
-            && next < self.target
+            && next < self.desired
         {
+            self.desired = next;
             self.target = next;
             self.last_decay = now;
             tracing::debug!(
@@ -381,10 +387,13 @@ impl PlayoutBuffer {
                 self.jitter_ms * 0.9 + sample * 0.1
             };
         }
-        if loss || self.jitter_ms > self.buffer_ms() * 0.5 {
+        if loss || self.jitter_ms > self.desired.as_secs_f32() * 500.0 {
             self.raise(now);
         }
         self.decay(now);
+        if self.desired > self.target {
+            self.target = (self.target + PLAYOUT_SMOOTH).min(self.desired);
+        }
 
         let reset = self.base_ts.is_none()
             || gap > Duration::from_millis(500)
