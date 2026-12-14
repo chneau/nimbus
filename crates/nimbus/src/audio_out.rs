@@ -182,7 +182,7 @@ impl AudioOut {
             SupportedBufferSize::Range { min, max } => {
                 BufferSize::Fixed((rate / 200).clamp(*min, *max))
             }
-            SupportedBufferSize::Unknown => BufferSize::Default,
+            SupportedBufferSize::Unknown => BufferSize::Fixed((rate / 100).max(64)),
         };
 
         let per_ms = rate as usize * 2 / 1000;
@@ -197,7 +197,7 @@ impl AudioOut {
             samples,
             playing: false,
             starving: false,
-            prime: base_ms as usize * per_ms / 2 + delay_samples,
+            prime: target / 2,
             target,
             per_ms,
             last: [0.0; 2],
@@ -350,20 +350,21 @@ fn fill<T: Sample + FromSample<f32>>(
     let mut j = jitter.lock();
     let frames = out.len() / channels;
     let available = j.samples.len() / 2;
-    if !j.playing && available >= j.prime.max(2) {
+    let prime = j.prime.max(frames.saturating_mul(2)).max(2);
+    if !j.playing && available >= prime {
         j.playing = true;
+        j.starving = false;
     }
-    if j.playing && available < frames {
-        if !j.starving {
-            stats.underrun();
-            j.starving = true;
-            j.fade = 1.0;
-        }
-    } else if available >= frames {
+    if j.playing && !j.starving && available < frames {
+        stats.underrun();
+        j.starving = true;
+        j.fade = 1.0;
+    }
+    if j.starving && available >= prime {
         j.starving = false;
     }
     for frame in out.chunks_mut(channels) {
-        let [l, r] = if j.playing && j.samples.len() >= 2 {
+        let [l, r] = if j.playing && !j.starving && j.samples.len() >= 2 {
             let l = j.samples.pop_front().unwrap_or(0.0);
             let r = j.samples.pop_front().unwrap_or(0.0);
             j.last = [l, r];
