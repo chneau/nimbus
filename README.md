@@ -175,7 +175,7 @@ stream still reported normal RTT, decode time and no packet loss.
   controller gets a stable player slot (P1-P4), registers on the stream's
   control channel, and sends its own input state; rumble is routed back to the
   matching player. Android controllers are polled from `InputDevice` at 125 Hz
-  and share player slot 1; Android has no rumble backend.
+  and take the first free player slot; Android has no rumble backend.
 * Per-console and per-title stream profiles: save resolution, bitrate,
   presentation, forced FPS, audio and playout settings for the current target
   from the in-stream menu; they apply automatically on the next stream.
