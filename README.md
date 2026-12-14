@@ -418,8 +418,8 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   Gyro and touchpads are exposed through Steam Input, not gilrs.
 * Rumble is unavailable on Android. On macOS it uses gilrs force feedback when
   the controller exposes it. Controllers are read through IOKit HID (Mac) /
-  evdev (Deck) / Android `InputDevice` with the SDL GameControllerDB mappings
-  (Xbox, DualShock 4, DualSense, Switch Pro, …).
+  evdev with the SDL GameControllerDB (Deck) / Android `InputDevice` key and
+  axis codes (Android), covering Xbox, DualShock 4, DualSense and Switch Pro.
 * The Settings screen shows an active `NIMBUS_PLAYOUT_MS` override. Advanced
   options are grouped separately; zero-copy and start-fullscreen are next-stream
   / next-launch settings, while playout, presentation, forced FPS, upscaling
