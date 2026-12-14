@@ -1589,7 +1589,7 @@ impl App {
             .as_ref()
             .map(|s| {
                 format!(
-                    "codec: {}\npresented_fps: {:.0}\nstream_fps: {:.1}\nlatency_ms: {:.1}\nqueue_ms: {:.1}\ndecode_ms: {:.1}\nrender_ms: {:.1}\npresent_wait_ms: {:.1}\nbackend: {}\nzero_copy: {}\nprofiles: {}",
+                    "codec: {}\npresented_fps: {:.0}\nstream_fps: {:.1}\nlatency_ms: {:.1}\nqueue_ms: {:.1}\ndecode_ms: {:.1}\nrender_ms: {:.1}\npresent_wait_ms: {:.1}\narrival_gaps: {}\narrival_gap_max_ms: {:.1}\nbackend: {}\nzero_copy: {}\nprofiles: {}",
                     codec_label(&s.h264_profiles),
                     s.fps,
                     s.decode.stream_fps,
@@ -1598,6 +1598,8 @@ impl App {
                     s.decode.decode_ms_avg,
                     s.render_ms,
                     s.present_wait_ms,
+                    s.decode.arrival_gaps,
+                    s.decode.arrival_gap_max_ms,
                     s.decode.backend,
                     s.decode.zero_copy,
                     profiles_label(&s.h264_profiles),
@@ -1921,6 +1923,8 @@ impl App {
                             video_queue_stalls = s.net.video_queue_stalls,
                             video_queue_keyframe_requests = s.net.video_queue_keyframe_requests,
                             keyframe_requests = s.net.keyframe_requests,
+                            video_gaps = s.decode.arrival_gaps,
+                            video_gap_max_ms = format!("{:.1}", s.decode.arrival_gap_max_ms),
                             audio_kbps = format!("{:.0}", s.net.audio_kbps),
                             audio_packets = s.audio_stats.decoded_packets,
                             audio_underruns = s.audio_stats.underruns,

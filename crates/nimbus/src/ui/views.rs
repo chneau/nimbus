@@ -2570,12 +2570,14 @@ fn stats_lines(app: &App) -> Vec<String> {
         ),
         format!("buffer  {:.0} ms", n.buffer_ms),
         format!(
-            "video q  high-water {} · full {} · stalls {} · queue-kf {} · keyframes {}",
+            "video q  high-water {} · full {} · stalls {} · queue-kf {} · keyframes {} · gaps {} (max {:.0} ms)",
             n.video_queue_high_water,
             n.video_queue_full_events,
             n.video_queue_stalls,
             n.video_queue_keyframe_requests,
-            n.keyframe_requests
+            n.keyframe_requests,
+            d.arrival_gaps,
+            d.arrival_gap_max_ms
         ),
         format!(
             "input   {:.2}/{:.2}/{:.2} ms last/avg/max · n={}",

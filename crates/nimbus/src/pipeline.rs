@@ -39,6 +39,8 @@ pub struct DecodeStats {
     pub stream_fps: f32,
     pub target_fps: u32,
     pub target_skipped: u64,
+    pub arrival_gaps: u32,
+    pub arrival_gap_max_ms: f32,
 }
 
 #[derive(Default)]
@@ -204,6 +206,10 @@ fn video_thread(
         let loop_start = Instant::now();
         let gap_ms = loop_start.duration_since(last_loop).as_secs_f32() * 1000.0;
         if gap_ms >= 50.0 && !rx.is_empty() {
+            let mut st = stats.lock();
+            st.arrival_gaps = st.arrival_gaps.saturating_add(1);
+            st.arrival_gap_max_ms = st.arrival_gap_max_ms.max(gap_ms);
+            drop(st);
             tracing::warn!(
                 stage = "video_loop_gap",
                 gap_ms,
