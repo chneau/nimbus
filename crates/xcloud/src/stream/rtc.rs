@@ -459,6 +459,7 @@ struct Driver {
     waiting_for_clean_frame: bool,
     keyframe_due: Option<Instant>,
     playout: PlayoutBuffer,
+    wake_frames: u32,
 
     encoder: InputEncoder,
     pads: [Option<GamepadState>; MAX_GAMEPADS],
@@ -516,6 +517,7 @@ pub(crate) fn spawn(init: DriverInit) -> Result<(StreamHandle, std::thread::Join
         waiting_for_clean_frame: false,
         keyframe_due: None,
         playout: PlayoutBuffer::new(init.playout_ms),
+        wake_frames: 0,
         encoder: InputEncoder::with_version(init.input_version),
         pads: [None; MAX_GAMEPADS],
         pending_pad_at: [None; MAX_GAMEPADS],
@@ -618,6 +620,8 @@ impl Driver {
 
         let mut events = Events::with_capacity(64);
         let mut next_timeout = self.drain()?;
+        let mut last_wake_warn = Instant::now() - Duration::from_secs(1);
+        let mut wake_gap_suppressed = 0u32;
         while !self.shutdown {
             let now = Instant::now();
             self.flush_keyframe(now);
@@ -642,11 +646,15 @@ impl Driver {
                 deadline = deadline.min(t + HANDSHAKE_TIMEOUT);
             }
             let wait = deadline.saturating_duration_since(now);
+            let wait_ms = wait.as_secs_f32() * 1000.0;
+            let poll_start = Instant::now();
+            self.wake_frames = 0;
             match self.poll.poll(&mut events, Some(wait)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e.into()),
             }
+            let slept_ms = poll_start.elapsed().as_secs_f32() * 1000.0;
 
             for ev in events.iter() {
                 match ev.token() {
@@ -663,6 +671,17 @@ impl Driver {
                 }
             }
 
+            let woke = Instant::now();
+            let frames = std::mem::take(&mut self.wake_frames);
+            if frames > 0 && slept_ms >= 100.0 {
+                if woke.duration_since(last_wake_warn) >= Duration::from_secs(1) {
+                    tracing::warn!(slept_ms, wait_ms, frames, "net wake late");
+                    last_wake_warn = woke;
+                    wake_gap_suppressed = 0;
+                } else {
+                    wake_gap_suppressed = wake_gap_suppressed.saturating_add(1);
+                }
+            }
             let now = Instant::now();
             self.flush_keyframe(now);
             self.flush_video(now);
@@ -1186,6 +1205,7 @@ impl Driver {
                 self.waiting_for_clean_frame = false;
                 self.schedule_keyframe(now);
             }
+            self.wake_frames = self.wake_frames.saturating_add(1);
             let contiguous = d.contiguous;
             let frame = EncodedVideoFrame {
                 data: d.data,
