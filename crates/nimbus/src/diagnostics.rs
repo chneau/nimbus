@@ -4,6 +4,7 @@ use std::path::PathBuf;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
@@ -20,35 +21,28 @@ const MAX_DISK_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone)]
 struct Tee {
-    file: Arc<Mutex<Option<fs::File>>>,
+    lines: std::sync::mpsc::SyncSender<Vec<u8>>,
+    dropped: Arc<AtomicU64>,
 }
 
 struct TeeWriter {
-    file: Arc<Mutex<Option<fs::File>>>,
+    lines: std::sync::mpsc::SyncSender<Vec<u8>>,
+    dropped: Arc<AtomicU64>,
 }
 
 impl Write for TeeWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let mut stdout = io::stdout().lock();
-        if let Err(e) = stdout.write_all(bytes) {
-            eprintln!("log output failed: {e}");
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return Ok(bytes.len());
         }
-        if let Err(e) = stdout.flush() {
-            eprintln!("log output flush failed: {e}");
-        }
-        if let Some(file) = self.file.lock().as_mut()
-            && let Err(e) = file.write_all(bytes)
-        {
-            eprintln!("log file write failed: {e}");
+        if self.lines.try_send(bytes.to_vec()).is_err() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
         }
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if let Some(file) = self.file.lock().as_mut() {
-            file.flush()?;
-        }
-        io::stdout().flush()
+        Ok(())
     }
 }
 
@@ -57,7 +51,34 @@ impl<'a> MakeWriter<'a> for Tee {
 
     fn make_writer(&'a self) -> Self::Writer {
         TeeWriter {
-            file: self.file.clone(),
+            lines: self.lines.clone(),
+            dropped: self.dropped.clone(),
+        }
+    }
+}
+
+fn log_writer(
+    lines: std::sync::mpsc::Receiver<Vec<u8>>,
+    file: Arc<Mutex<Option<fs::File>>>,
+    dropped: Arc<AtomicU64>,
+) {
+    let mut stdout = io::stdout();
+    while let Ok(bytes) = lines.recv() {
+        if let Some(handle) = file.lock().as_mut()
+            && let Err(e) = handle.write_all(&bytes)
+        {
+            eprintln!("log file write failed: {e}");
+        }
+        if let Err(e) = stdout.write_all(&bytes) {
+            eprintln!("log output failed: {e}");
+        }
+        let lost = dropped.swap(0, Ordering::Relaxed);
+        if lost > 0 {
+            let notice = format!("log queue overflowed; dropped {lost} lines\n");
+            if let Some(handle) = file.lock().as_mut() {
+                let _ = handle.write_all(notice.as_bytes());
+            }
+            let _ = stdout.write_all(notice.as_bytes());
         }
     }
 }
@@ -97,12 +118,21 @@ pub fn init_logging(paths: &Paths) -> PathBuf {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new("info,wgpu_core=warn,wgpu_hal=warn,naga=warn,str0m=warn,is=warn")
     });
+    let file = Arc::new(Mutex::new(file));
+    let dropped = Arc::new(AtomicU64::new(0));
+    let (lines, pending) = std::sync::mpsc::sync_channel(4096);
+    let writer = file.clone();
+    let overflow = dropped.clone();
+    if let Err(e) = std::thread::Builder::new()
+        .name("log-writer".into())
+        .spawn(move || log_writer(pending, writer, overflow))
+    {
+        eprintln!("cannot start log writer: {e}");
+    }
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_ansi(false)
-        .with_writer(Tee {
-            file: Arc::new(Mutex::new(file)),
-        })
+        .with_writer(Tee { lines, dropped })
         .init();
     path
 }
