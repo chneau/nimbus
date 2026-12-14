@@ -2579,6 +2579,10 @@ fn stats_lines(app: &App) -> Vec<String> {
             d.arrival_gaps,
             d.arrival_gap_max_ms
         ),
+        {
+            let (min, max, gaps) = crate::ui::app::present_bounds(&s.present_times);
+            format!("present {min:.0}-{max:.0} ms · {gaps} late")
+        },
         format!(
             "input   {:.2}/{:.2}/{:.2} ms last/avg/max · n={}",
             n.input_latency_ms, n.input_latency_avg_ms, n.input_latency_max_ms, n.input_samples

@@ -253,7 +253,7 @@ pub struct ActiveStream {
     pub settings_open: bool,
     pub dialog: Option<Dialog>,
     pub confirm_disconnect: bool,
-    present_times: VecDeque<Instant>,
+    pub(crate) present_times: VecDeque<Instant>,
     pub fps: f32,
     pub latency_ms: f32,
     pub queue_ms: f32,
@@ -1921,6 +1921,8 @@ impl App {
                     s.stats_ticks += 1;
                     if s.last_stats_log.elapsed() >= Duration::from_secs(30) {
                         s.last_stats_log = Instant::now();
+                        let (present_min, present_max, present_gaps) =
+                            present_bounds(&s.present_times);
                         tracing::info!(
                             presented_fps = s.fps,
                             stream_fps = format!("{:.0}", s.decode.stream_fps),
@@ -1939,6 +1941,9 @@ impl App {
                             keyframe_requests = s.net.keyframe_requests,
                             video_gaps = s.decode.arrival_gaps,
                             video_gap_max_ms = format!("{:.1}", s.decode.arrival_gap_max_ms),
+                            present_min_ms = format!("{:.1}", present_min),
+                            present_max_ms = format!("{:.1}", present_max),
+                            present_gaps = present_gaps,
                             audio_kbps = format!("{:.0}", s.net.audio_kbps),
                             audio_packets = s.audio_stats.decoded_packets,
                             audio_underruns = s.audio_stats.underruns,
@@ -2006,6 +2011,21 @@ impl Drop for App {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+pub(crate) fn present_bounds(times: &VecDeque<Instant>) -> (f32, f32, u32) {
+    let mut min = f32::MAX;
+    let mut max = 0.0f32;
+    let mut gaps = 0u32;
+    for pair in times.iter().zip(times.iter().skip(1)) {
+        let ms = pair.1.saturating_duration_since(*pair.0).as_secs_f32() * 1000.0;
+        min = min.min(ms);
+        max = max.max(ms);
+        if ms >= 30.0 {
+            gaps += 1;
+        }
+    }
+    (if min == f32::MAX { 0.0 } else { min }, max, gaps)
 }
 
 fn profile_name(profile: u32) -> &'static str {
