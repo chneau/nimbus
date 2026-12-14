@@ -213,6 +213,8 @@ struct PlayoutBuffer {
     jitter_ms: f32,
     last_adjust: Instant,
     last_decay: Instant,
+    last_arrival_warn: Instant,
+    arrival_gap_suppressed: u32,
     keyframe_needed: bool,
 }
 
@@ -233,6 +235,8 @@ impl PlayoutBuffer {
             jitter_ms: 0.0,
             last_adjust: Instant::now(),
             last_decay: Instant::now(),
+            last_arrival_warn: Instant::now() - Duration::from_secs(1),
+            arrival_gap_suppressed: 0,
             keyframe_needed: false,
         }
     }
@@ -350,6 +354,20 @@ impl PlayoutBuffer {
         let rtp_delta = self
             .last_ts
             .map(|t| frame.rtp_timestamp.wrapping_sub(t) as i32);
+        if gap >= Duration::from_millis(50) && self.last_arrival.is_some() {
+            if now.duration_since(self.last_arrival_warn) >= Duration::from_secs(1) {
+                tracing::warn!(
+                    gap_ms = gap.as_secs_f32() * 1000.0,
+                    rtp_delta_ms = rtp_delta.map(|d| d as f32 * 1000.0 / RTP_HZ),
+                    suppressed = self.arrival_gap_suppressed,
+                    "video rtp arrival gap"
+                );
+                self.last_arrival_warn = now;
+                self.arrival_gap_suppressed = 0;
+            } else {
+                self.arrival_gap_suppressed = self.arrival_gap_suppressed.saturating_add(1);
+            }
+        }
         if let (Some(delta), Some(_)) = (rtp_delta, self.last_arrival)
             && delta > 0
             && delta < (RTP_HZ as i32 * 5)
