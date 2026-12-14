@@ -23,6 +23,7 @@ pub struct WifiReport {
     pub device: Option<String>,
     pub bssid: Option<String>,
     pub pinned: Option<String>,
+    pub power_save: Option<bool>,
     pub error: Option<String>,
 }
 
@@ -85,10 +86,12 @@ fn scan_wifi() -> WifiReport {
         };
     };
     let pinned = read_pinned_bssid(&identity.uuid).ok().flatten();
+    let power_save = read_power_save(&identity.device);
     WifiReport {
         device: Some(identity.device),
         bssid: Some(identity.bssid),
         pinned,
+        power_save,
         error: None,
     }
 }
@@ -133,6 +136,19 @@ fn wifi_identity() -> Option<WifiIdentity> {
     })
 }
 
+fn read_power_save(device: &str) -> Option<bool> {
+    let out = Command::new("iw")
+        .args(["dev", device, "get", "power_save"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let value = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Power save: "))
+        .map(str::trim)?;
+    Some(value == "on")
+}
+
 fn read_pinned_bssid(uuid: &str) -> Result<Option<String>, String> {
     let out = Command::new("nmcli")
         .args(["-g", "802-11-wireless.bssid", "connection", "show", uuid])
@@ -142,8 +158,8 @@ fn read_pinned_bssid(uuid: &str) -> Result<Option<String>, String> {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
     let value = String::from_utf8_lossy(&out.stdout);
-    let value = value.trim();
-    Ok((!value.is_empty() && value != "--").then(|| value.to_owned()))
+    let value = value.trim().replace("\\:", ":");
+    Ok((!value.is_empty() && value != "--").then_some(value))
 }
 
 pub fn pin_wifi() -> Result<String, String> {

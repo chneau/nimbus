@@ -2078,7 +2078,7 @@ fn doctor(app: &mut App, ui: &mut Ui) {
                             let warning = if pinned.is_some() {
                                 "Pinned to another access point. Re-pin to the current one."
                             } else {
-                                "Not pinned. Background roaming scans can freeze low-latency streams for 1–3 seconds."
+                                "Not pinned. SteamOS leaves the channel to scan for other access points, freezing the stream for about 0.2 s each time."
                             };
                             ui.label(RichText::new(warning).color(Color32::from_rgb(240, 190, 60)));
                             let button = ui.add_enabled(
@@ -2090,7 +2090,21 @@ fn doctor(app: &mut App, ui: &mut Ui) {
                                 action = Some(DoctorAction::PinWifi);
                             }
                         }
-                        ui.label(RichText::new("System changes use pkexec and may ask for authorization.").color(TEXT_DIM));
+                        match report.wifi.power_save {
+                            Some(true) => {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Wi-Fi power save is on for {device}. It parks the radio between beacons and adds tens of milliseconds; turn it off in Desktop Mode with `iw dev {device} set power_save off`."
+                                    ))
+                                    .color(Color32::from_rgb(240, 190, 60)),
+                                );
+                            }
+                            Some(false) => {
+                                ui.label(RichText::new("Wi-Fi power save is off.").color(TEXT_DIM));
+                            }
+                            None => {}
+                        }
+                        ui.label(RichText::new("Pinning reconnects Wi-Fi. System changes use pkexec and may ask for authorization.").color(TEXT_DIM));
                     }
                 }
                 ui.add_space(14.0);
