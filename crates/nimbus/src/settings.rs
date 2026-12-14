@@ -319,7 +319,7 @@ impl Default for Settings {
             preset: Preset::Balanced,
             present_fps: 0,
             zero_copy: cfg!(target_os = "macos"),
-            software_decode: cfg!(target_os = "android"),
+            software_decode: false,
             locale: "en-US".into(),
             xcloud_region: None,
             check_updates_on_start: false,

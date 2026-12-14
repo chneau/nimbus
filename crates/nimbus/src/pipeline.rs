@@ -350,6 +350,7 @@ fn video_thread(
                 };
                 {
                     let mut s = stats.lock();
+                    s.backend = dec.backend();
                     s.decoded_frames += 1;
                     s.decode_ms_avg = avg;
                     s.decode_ms_max = s.decode_ms_max.max(ms) * 0.999;

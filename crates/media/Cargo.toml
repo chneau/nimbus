@@ -33,4 +33,5 @@ windows = { version = "0.62", features = [
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", features = ["media", "api-level-26"] }
 openh264 = "0.9"
