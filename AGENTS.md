@@ -202,9 +202,13 @@ Non-negotiable invariants:
 - Packaging scripts (`packaging/macos`, `packaging/linux`) own `.app`, DMG,
   Deck tarball and checksum creation. Do not hand-edit their output or commit
   `target/`.
-- Release tasks (`mise run release:macos`, `mise run release:deck`) own
-  versions, tags and published notes. Do not move a release tag or bump the
-  version by hand unless asked.
+- Release tasks (`mise run release:macos`, `mise run release:deck`) own the
+  `.app` and Deck packaging. Cutting a release does not need approval: bump
+  `version` in the root `Cargo.toml` (CI derives the tag from it), refresh
+  `Cargo.lock`, commit as `release: vX.Y.Z`, and push; CI builds every target
+  and publishes the tag and release. Replace the auto-generated release body
+  with a user-facing summary. Never move, delete or rewrite a released tag, and
+  never hand-edit packaged output.
 
 ## 5. Protocol and Media Changes
 
