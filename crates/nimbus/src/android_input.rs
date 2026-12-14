@@ -103,7 +103,8 @@ fn read_loop(proxy: EventLoopProxy<AppEvent>) {
             for (id, _, state) in found {
                 connected.insert(id, state);
             }
-            std::thread::sleep(Duration::from_millis(8));
+            let interval = if connected.is_empty() { 500 } else { 8 };
+            std::thread::sleep(Duration::from_millis(interval));
         }
     });
     if let Err(error) = result {
