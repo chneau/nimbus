@@ -160,6 +160,9 @@ pub struct Renderer {
     present_modes: Vec<wgpu::PresentMode>,
     pub adapter_name: String,
     pub max_texture_side: u32,
+    occluded: bool,
+    surface_timeouts: u32,
+    last_timeout_warn: Instant,
 
     pipeline: wgpu::RenderPipeline,
     rgb_pipeline: wgpu::RenderPipeline,
@@ -630,6 +633,9 @@ impl Renderer {
             present_modes,
             adapter_name: format!("{} ({:?})", info.name, info.backend),
             max_texture_side,
+            occluded: false,
+            surface_timeouts: 0,
+            last_timeout_warn: Instant::now(),
             pipeline,
             rgb_pipeline,
             blit_pipeline,
@@ -1374,21 +1380,39 @@ impl Renderer {
         let surface_start = Instant::now();
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => Some(t),
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
+                if self.occluded {
+                    self.occluded = false;
+                    tracing::info!(
+                        acquire_timeouts = self.surface_timeouts,
+                        "surface visible again; presentation resumed"
+                    );
+                    self.surface_timeouts = 0;
+                }
+                Some(t)
+            }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 tracing::debug!("surface outdated/lost, reconfiguring");
                 self.surface.configure(&self.device, &self.config);
                 None
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
-                tracing::trace!("surface occluded");
+                if !self.occluded {
+                    self.occluded = true;
+                    tracing::info!("surface occluded; presentation paused");
+                }
                 None
             }
             other => {
-                tracing::debug!(
-                    timeout = matches!(other, wgpu::CurrentSurfaceTexture::Timeout),
-                    "no surface texture"
-                );
+                let timeout = matches!(other, wgpu::CurrentSurfaceTexture::Timeout);
+                if timeout {
+                    self.surface_timeouts = self.surface_timeouts.saturating_add(1);
+                    if self.last_timeout_warn.elapsed() >= Duration::from_secs(1) {
+                        self.last_timeout_warn = Instant::now();
+                        tracing::warn!(count = self.surface_timeouts, "surface acquire timed out");
+                    }
+                }
+                tracing::debug!(timeout, "no surface texture");
                 None
             }
         };
