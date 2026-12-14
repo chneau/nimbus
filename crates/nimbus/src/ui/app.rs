@@ -844,6 +844,20 @@ impl App {
                     )
                 } else {
                     let acc = account.clone().ok_or(xcloud::Error::NotSignedIn)?;
+                    if kind == StreamKind::Home {
+                        match acc.web_xsts().await {
+                            Ok(web) => {
+                                match xcloud::xccs::XccsClient::new(http.clone(), web)
+                                    .wake(&target_id)
+                                    .await
+                                {
+                                    Ok(()) => tracing::info!("console wake requested"),
+                                    Err(e) => tracing::warn!(error = %e, "console wake failed"),
+                                }
+                            }
+                            Err(e) => tracing::warn!(error = %e, "console wake needs a web token"),
+                        }
+                    }
                     match kind {
                         StreamKind::Home => {
                             let t = acc.xhome_token().await?;

@@ -156,8 +156,10 @@ stream still reported normal RTT, decode time and no packet loss.
 
 * Microsoft sign-in with a **device code + QR code** (scan it from your phone,
   ideal on a Steam Deck), automatic token refresh.
-* **My consoles**: lists consoles with remote features enabled, wakes them from
-  sleep, streams with Teredo / direct-IP candidates for out-of-home play.
+* **My consoles**: lists consoles with remote features enabled, sends the Xbox
+  `WakeUp` power command before each session so a console in Sleep powers on
+  (Energy Saver consoles must be turned on by hand), and streams with Teredo /
+  direct-IP candidates for out-of-home play.
 * **Cloud gaming**: Game Pass Ultimate (or the free-to-play offering) library
   with artwork, search, "jump back in" row, queue / wait-time display.
 * **Doctor**: checks SteamOS channel/version and Wi-Fi roaming state. On

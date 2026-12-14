@@ -7,5 +7,6 @@ pub mod error;
 pub mod ice;
 pub mod protocol;
 pub mod stream;
+pub mod xccs;
 
 pub use error::{Error, Result};
