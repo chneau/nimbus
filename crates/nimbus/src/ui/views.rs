@@ -1104,8 +1104,10 @@ impl SettingsUi {
                     self.changed = true;
                     self.region_changed = true;
                 }
+            } else if let Some(region) = regions.first() {
+                ui.label(RichText::new(format!("Cloud region: {region}")).color(TEXT_DIM));
             } else {
-                ui.label(RichText::new("Cloud regions appear after signing in.").color(TEXT_DIM));
+                ui.label(RichText::new("Cloud regions are unavailable.").color(TEXT_DIM));
             }
         });
     }
