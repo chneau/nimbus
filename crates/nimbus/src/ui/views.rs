@@ -2480,8 +2480,10 @@ fn streaming(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn stats_overlay(app: &App, ctx: &egui::Context) {
-    let Some(s) = app.stream.as_ref() else { return };
+fn stats_lines(app: &App) -> Vec<String> {
+    let Some(s) = app.stream.as_ref() else {
+        return Vec::new();
+    };
     let d = &s.decode;
     let n = &s.net;
     let backend = if d.backend.is_empty() {
@@ -2587,6 +2589,25 @@ fn stats_overlay(app: &App, ctx: &egui::Context) {
         lines.push(format!("server  {w}x{h}"));
     }
     lines.push(format!("gpu     {}", app.renderer_info));
+    lines
+}
+
+fn stats_overlay(app: &mut App, ctx: &egui::Context) {
+    let now = Instant::now();
+    let cached = app.stats_cache.as_ref().and_then(|(at, lines)| {
+        (now.duration_since(*at) < Duration::from_millis(250)).then(|| lines.clone())
+    });
+    let lines = match cached {
+        Some(lines) => lines,
+        None => {
+            let lines = stats_lines(app);
+            app.stats_cache = Some((now, lines.clone()));
+            lines
+        }
+    };
+    if lines.is_empty() {
+        return;
+    }
     egui::Area::new(egui::Id::unique("stats"))
         .anchor(Align2::LEFT_TOP, vec2(12.0, 12.0))
         .interactable(false)
