@@ -69,6 +69,7 @@ pub fn draw(app: &mut App, ui: &mut Ui) -> bool {
     }
     app.focus_follow_frames = app.focus_follow_frames.saturating_sub(1);
     app.scroll_to_top = false;
+    app.menu_just_opened = false;
     focus_moved
 }
 
@@ -1008,7 +1009,13 @@ impl SettingsUi {
                     )
                 })
                 .collect();
-            self.changed |= choice(ui, "Interface scale", &mut self.settings.ui_scale, &scales);
+            self.changed |= choice_focus(
+                ui,
+                "Interface scale",
+                &mut self.settings.ui_scale,
+                &scales,
+                self.focus_reset,
+            );
             self.changed |= choice(
                 ui,
                 "Reduce motion",
@@ -1083,7 +1090,7 @@ impl SettingsUi {
                 .collect();
             let current = self.settings.resolution.base();
             let mut selected = current;
-            if choice_focus(ui, "Resolution", &mut selected, &res, self.focus_reset) {
+            if choice_focus(ui, "Resolution", &mut selected, &res, false) {
                 self.settings.resolution =
                     selected.with_high_bitrate(self.settings.resolution.high_bitrate());
                 self.changed = true;
@@ -2246,6 +2253,7 @@ fn streaming(app: &mut App, ui: &mut Ui) {
     let mut menu_present_fps = app.settings.present_fps;
     let s = app.stream.as_ref().unwrap();
     let mut confirm_disconnect = s.confirm_disconnect;
+    let mut menu_rect = None;
     if let Some(d) = &s.dialog {
         ctx.layer_painter(egui::LayerId::background()).rect_filled(
             screen,
@@ -2284,7 +2292,7 @@ fn streaming(app: &mut App, ui: &mut Ui) {
             0.0,
             Color32::from_black_alpha(150),
         );
-        egui::Area::new(egui::Id::unique("menu"))
+        let menu_area = egui::Area::new(egui::Id::unique("menu"))
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(&ctx, |ui| {
                 Frame::new()
@@ -2411,6 +2419,16 @@ fn streaming(app: &mut App, ui: &mut Ui) {
                             .show(ui, |ui| menu_body(ui));
                     });
             });
+        menu_rect = Some(menu_area.response.rect);
+    }
+
+    if s.menu_open
+        && !app.menu_just_opened
+        && let Some(rect) = menu_rect
+        && ctx.input(|i| i.pointer.any_click())
+        && ctx.input(|i| i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)))
+    {
+        action = Some("resume");
     }
 
     if let Some(i) = dialog_answer {

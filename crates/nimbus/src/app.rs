@@ -203,6 +203,8 @@ struct Shell {
     touch_tap: bool,
     mouse_captured: bool,
     mouse_buttons: u8,
+    #[cfg(target_os = "android")]
+    keep_on: bool,
     mouse_samples: VecDeque<(Instant, f64, f64)>,
     error: Option<anyhow::Error>,
 }
@@ -291,11 +293,17 @@ impl Shell {
             .or_else(|| _event_loop.available_monitors().next());
         #[cfg(target_os = "android")]
         let monitor: Option<winit::monitor::MonitorHandle> = None;
+        #[cfg(not(target_os = "android"))]
         let display_hz = monitor
             .as_ref()
             .and_then(|m| m.refresh_rate_millihertz())
             .map(|m| m as f32 / 1000.0)
             .unwrap_or(0.0);
+        #[cfg(target_os = "android")]
+        let display_hz = {
+            let _ = &monitor;
+            crate::display_hz()
+        };
         #[cfg(not(target_os = "android"))]
         if let Some(m) = monitor {
             let s = size.to_physical::<i32>(m.scale_factor());
@@ -456,6 +464,16 @@ impl Shell {
             PhysicalKey::Code(c) => Some(c),
             PhysicalKey::Unidentified(_) => None,
         };
+        if down
+            && !ev.repeat
+            && matches!(
+                ev.logical_key,
+                Key::Named(winit::keyboard::NamedKey::BrowserBack)
+            )
+        {
+            self.ui(UiMsg::AndroidBack);
+            return;
+        }
         if self.shared.key_capture() {
             if down
                 && !ev.repeat
@@ -805,6 +823,11 @@ impl ApplicationHandler<AppEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        if self.keep_on != self.shared.is_streaming() {
+            self.keep_on = self.shared.is_streaming();
+            crate::set_keep_screen_on(self.keep_on);
+        }
         if self.mouse_captured
             && (!self.shared.keyboard_mouse()
                 || self.shared.menu_open()
@@ -853,6 +876,7 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
     tracing::info!(log = %log_path.display(), "starting Nimbus");
     crate::init_tls(&android_app);
     crate::init_sustained_performance(&android_app);
+    crate::init_display(&android_app);
 
     let event_loop = match EventLoop::<AppEvent>::with_user_event()
         .with_android_app(android_app)
@@ -909,6 +933,8 @@ fn run(event_loop: EventLoop<AppEvent>, paths: Paths, settings: Settings) -> Res
         touch_tap: false,
         mouse_captured: false,
         mouse_buttons: 0,
+        #[cfg(target_os = "android")]
+        keep_on: false,
         mouse_samples: VecDeque::new(),
         error: None,
     };

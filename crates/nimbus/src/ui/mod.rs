@@ -237,6 +237,10 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                     app.open_menu_gesture();
                     woke = true;
                 }
+                UiMsg::AndroidBack => {
+                    app.on_android_back();
+                    woke = true;
+                }
                 UiMsg::SurfaceLost => {
                     surface_lost = true;
                     pending_pic = None;

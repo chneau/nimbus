@@ -313,6 +313,7 @@ pub struct App {
     pub pending_focus_moves: Vec<egui::FocusDirection>,
     pub focus_follow_frames: u8,
     pub scroll_to_top: bool,
+    pub menu_just_opened: bool,
     pub ui_scroll: egui::Vec2,
     pub key_capture: Option<KeyAction>,
     pub controller_tex: Option<egui::TextureHandle>,
@@ -400,6 +401,7 @@ impl App {
             pending_focus_moves: Vec::new(),
             focus_follow_frames: 0,
             scroll_to_top: false,
+            menu_just_opened: false,
             ui_scroll: egui::Vec2::ZERO,
             key_capture: None,
             controller_tex: None,
@@ -1323,6 +1325,33 @@ impl App {
         }
     }
 
+    pub fn on_android_back(&mut self) {
+        if self.key_capture.is_some() {
+            self.cancel_key_capture();
+            return;
+        }
+        match &self.screen {
+            Screen::Startup => {}
+            Screen::Streaming => {
+                let Some(s) = self.stream.as_ref() else {
+                    return;
+                };
+                if s.dialog.is_some() {
+                    return;
+                }
+                if s.settings_open {
+                    self.close_stream_settings();
+                } else {
+                    self.toggle_menu();
+                }
+            }
+            Screen::Connecting(_) => self.cancel_connecting(),
+            Screen::Home | Screen::Login(_) => {
+                let _ = self.main_tx.send(MainMsg::Quit);
+            }
+        }
+    }
+
     pub fn open_menu_gesture(&mut self) {
         let Some(s) = self.stream.as_ref() else {
             return;
@@ -1341,6 +1370,7 @@ impl App {
             s.menu_open = !s.menu_open;
             s.settings_open = false;
             s.confirm_disconnect = false;
+            self.menu_just_opened = s.menu_open;
             self.shared
                 .menu_open
                 .store(s.menu_open, std::sync::atomic::Ordering::Relaxed);

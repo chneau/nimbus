@@ -10,6 +10,7 @@ use crate::gamepad::PadEvent;
 pub enum UiMsg {
     Input(UiInput),
     OpenMenu,
+    AndroidBack,
     SurfaceLost,
     NewSurface {
         surface: wgpu::Surface<'static>,
