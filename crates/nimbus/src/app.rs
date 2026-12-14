@@ -26,7 +26,7 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId};
 use xcloud::protocol::input::{KeyEvent as StreamKeyEvent, MouseEvent};
 use xcloud::stream::{Command, StreamHandle};
 
@@ -192,10 +192,12 @@ struct Shell {
     ui_tx: Sender<UiMsg>,
     ui_rx: Option<Receiver<UiMsg>>,
     window: Option<Arc<Window>>,
+    instance: Option<wgpu::Instance>,
     ui_thread: Option<JoinHandle<()>>,
     pads: Gamepads,
     modifiers: ModifiersState,
     pointer: egui::Pos2,
+    touch_menu: bool,
     mouse_captured: bool,
     mouse_buttons: u8,
     mouse_samples: VecDeque<(Instant, f64, f64)>,
@@ -265,7 +267,7 @@ impl Shell {
         );
     }
 
-    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+    fn window_attributes(&self, _event_loop: &ActiveEventLoop) -> (WindowAttributes, f32) {
         #[cfg(not(target_os = "android"))]
         let size = LogicalSize::new(1280.0, 800.0);
         #[cfg(not(target_os = "android"))]
@@ -281,9 +283,9 @@ impl Shell {
         #[cfg(target_os = "android")]
         let attrs = Window::default_attributes().with_title("Nimbus");
         #[cfg(not(target_os = "android"))]
-        let monitor = event_loop
+        let monitor = _event_loop
             .primary_monitor()
-            .or_else(|| event_loop.available_monitors().next());
+            .or_else(|| _event_loop.available_monitors().next());
         #[cfg(target_os = "android")]
         let monitor: Option<winit::monitor::MonitorHandle> = None;
         let display_hz = monitor
@@ -305,6 +307,11 @@ impl Shell {
             use winit::platform::x11::WindowAttributesExtX11;
             attrs = attrs.with_name("nimbus", "Nimbus");
         }
+        (attrs, display_hz)
+    }
+
+    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let (attrs, display_hz) = self.window_attributes(event_loop);
         let window = Arc::new(event_loop.create_window(attrs).context("create window")?);
 
         let instance =
@@ -314,6 +321,7 @@ impl Shell {
         let surface = instance
             .create_surface(window.clone())
             .context("create wgpu surface")?;
+        self.instance = Some(instance.clone());
 
         let px = window.inner_size();
         let init = ui::UiInit {
@@ -361,6 +369,25 @@ impl Shell {
         );
         gamepad::spawn_reader(self.proxy.clone());
         self.window = Some(window);
+        Ok(())
+    }
+
+    fn recreate_surface(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let (attrs, _display_hz) = self.window_attributes(event_loop);
+        let window = Arc::new(event_loop.create_window(attrs).context("create window")?);
+        let instance = self.instance.as_ref().context("wgpu instance missing")?;
+        let surface = instance
+            .create_surface(window.clone())
+            .context("create wgpu surface")?;
+        let px = window.inner_size();
+        self.ui(UiMsg::NewSurface {
+            surface,
+            width: px.width,
+            height: px.height,
+            scale: window.scale_factor() as f32,
+        });
+        self.window = Some(window);
+        tracing::info!("Android surface recreated");
         Ok(())
     }
 
@@ -510,12 +537,26 @@ impl Shell {
 impl ApplicationHandler<AppEvent> for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
+            self.send_resize();
+            self.ui(UiMsg::AppResumed);
             return;
         }
-        if let Err(e) = self.start(event_loop) {
+        let outcome = if self.ui_thread.is_some() {
+            self.recreate_surface(event_loop)
+        } else {
+            self.start(event_loop)
+        };
+        if let Err(e) = outcome {
             self.error = Some(e);
             event_loop.exit();
         }
+    }
+
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.release_mouse();
+        self.window = None;
+        self.ui(UiMsg::SurfaceLost);
+        tracing::info!("Android surface lost");
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -602,6 +643,30 @@ impl ApplicationHandler<AppEvent> for Shell {
             WindowEvent::Touch(touch) => {
                 let s = self.scale();
                 let pos = egui::pos2(touch.location.x as f32 / s, touch.location.y as f32 / s);
+                let phase = match touch.phase {
+                    winit::event::TouchPhase::Started => egui::TouchPhase::Start,
+                    winit::event::TouchPhase::Moved => egui::TouchPhase::Move,
+                    winit::event::TouchPhase::Ended => egui::TouchPhase::End,
+                    winit::event::TouchPhase::Cancelled => egui::TouchPhase::Cancel,
+                };
+                self.ui(UiMsg::Input(UiInput::Touch { pos, phase }));
+                if self.touch_menu {
+                    if matches!(
+                        touch.phase,
+                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+                    ) {
+                        self.touch_menu = false;
+                    }
+                    return;
+                }
+                if matches!(touch.phase, winit::event::TouchPhase::Started)
+                    && self.shared.is_streaming()
+                    && !self.shared.menu_open()
+                {
+                    self.touch_menu = true;
+                    self.ui(UiMsg::OpenMenu);
+                    return;
+                }
                 self.pointer = pos;
                 self.ui(UiMsg::Input(UiInput::PointerMoved(pos)));
                 match touch.phase {
@@ -817,10 +882,12 @@ fn run(event_loop: EventLoop<AppEvent>, paths: Paths, settings: Settings) -> Res
         ui_tx,
         ui_rx: Some(ui_rx),
         window: None,
+        instance: None,
         ui_thread: None,
         pads: Gamepads::new(),
         modifiers: ModifiersState::empty(),
         pointer: egui::Pos2::ZERO,
+        touch_menu: false,
         mouse_captured: false,
         mouse_buttons: 0,
         mouse_samples: VecDeque::new(),

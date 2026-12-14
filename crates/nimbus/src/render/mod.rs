@@ -736,6 +736,15 @@ impl Renderer {
         self.config.present_mode
     }
 
+    pub fn replace_surface(&mut self, surface: wgpu::Surface<'static>, width: u32, height: u32) {
+        self.surface = surface;
+        if width > 0 && height > 0 {
+            self.config.width = width;
+            self.config.height = height;
+        }
+        self.surface.configure(&self.device, &self.config);
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;

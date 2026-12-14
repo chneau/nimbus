@@ -47,6 +47,13 @@ fn convert(input: UiInput, modifiers: &mut Modifiers, ui_scale: f32) -> Option<E
             modifiers: *modifiers,
         },
         UiInput::PointerGone => Event::PointerGone,
+        UiInput::Touch { pos, phase } => Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(0),
+            phase,
+            pos: pos / ui_scale,
+            force: None,
+        },
         UiInput::Scroll { delta, unit } => Event::MouseWheel {
             unit,
             delta: if matches!(unit, egui::MouseWheelUnit::Point) {
@@ -124,6 +131,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         init.settings.present,
         init.settings.zero_copy,
     )?;
+    let mut surface_lost = false;
     let (frame_tx, frame_rx) = bounded::<()>(1);
     let (wake_tx, wake_rx) = bounded::<()>(1);
 
@@ -213,6 +221,26 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                         events.push(e);
                     }
                 }
+                UiMsg::OpenMenu => {
+                    app.open_menu_gesture();
+                    woke = true;
+                }
+                UiMsg::SurfaceLost => {
+                    surface_lost = true;
+                    pending_pic = None;
+                    woke = true;
+                }
+                UiMsg::NewSurface {
+                    surface,
+                    width,
+                    height,
+                    scale: s,
+                } => {
+                    renderer.replace_surface(surface, width, height);
+                    scale = s.max(0.5);
+                    surface_lost = false;
+                    woke = true;
+                }
                 UiMsg::Resize {
                     width,
                     height,
@@ -271,7 +299,9 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         }
         if let Some((path, at)) = &screenshot {
             if Instant::now() >= *at {
-                renderer.request_screenshot(path.clone());
+                if !surface_lost {
+                    renderer.request_screenshot(path.clone());
+                }
                 screenshot = None;
                 woke = true;
             } else {
@@ -393,7 +423,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
             next_repaint = Some(Instant::now());
         }
 
-        if !menu_open {
+        if !surface_lost && !menu_open {
             if let Some(pic) = app.take_picture() {
                 renderer.upload(&pic.frame, app.settings.sharpness);
                 pending_pic = Some(pic);
@@ -406,19 +436,23 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
 
         let ppp = output.pixels_per_point;
         let draw_video = app.is_streaming();
-        let render_start = Instant::now();
-        let render_info = renderer.render(draw_video, &ctx, output, ppp);
-        let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
-        let surface_wait_ms = render_info.as_ref().map_or(0.0, |i| i.surface_wait_ms);
-        if let Some(info) = render_info
-            && let Some(pic) = pending_pic.take()
-        {
-            app.on_presented(
-                &pic,
-                info.surface_wait_ms,
-                info.submitted_at,
-                info.presented_at,
-            );
+        let mut render_ms = 0.0;
+        let mut surface_wait_ms = 0.0;
+        if !surface_lost {
+            let render_start = Instant::now();
+            let render_info = renderer.render(draw_video, &ctx, output, ppp);
+            render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
+            surface_wait_ms = render_info.as_ref().map_or(0.0, |i| i.surface_wait_ms);
+            if let Some(info) = render_info
+                && let Some(pic) = pending_pic.take()
+            {
+                app.on_presented(
+                    &pic,
+                    info.surface_wait_ms,
+                    info.submitted_at,
+                    info.presented_at,
+                );
+            }
         }
         if last_slow_log.elapsed() >= Duration::from_secs(1) {
             if loop_gap_ms >= 100.0 && !menu_open && app.stream.is_some() {

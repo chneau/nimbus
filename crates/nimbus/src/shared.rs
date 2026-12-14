@@ -6,12 +6,27 @@ use xcloud::stream::StreamHandle;
 
 use crate::gamepad::PadEvent;
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum UiMsg {
     Input(UiInput),
-    Resize { width: u32, height: u32, scale: f32 },
+    OpenMenu,
+    SurfaceLost,
+    NewSurface {
+        surface: wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+        scale: f32,
+    },
+    Resize {
+        width: u32,
+        height: u32,
+        scale: f32,
+    },
     Nav(NavAction),
-    Scroll { dx: f32, dy: f32 },
+    Scroll {
+        dx: f32,
+        dy: f32,
+    },
     ToggleMenu,
     ToggleStats,
     AppResumed,
@@ -30,6 +45,10 @@ pub enum UiInput {
         pressed: bool,
     },
     PointerGone,
+    Touch {
+        pos: egui::Pos2,
+        phase: egui::TouchPhase,
+    },
     Scroll {
         delta: egui::Vec2,
         unit: egui::MouseWheelUnit,

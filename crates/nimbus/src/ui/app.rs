@@ -1321,6 +1321,16 @@ impl App {
         }
     }
 
+    pub fn open_menu_gesture(&mut self) {
+        let Some(s) = self.stream.as_ref() else {
+            return;
+        };
+        if s.menu_open || s.settings_open || s.dialog.is_some() {
+            return;
+        }
+        self.toggle_menu();
+    }
+
     pub fn toggle_menu(&mut self) {
         if let Some(s) = self.stream.as_mut() {
             if s.dialog.is_some() {
