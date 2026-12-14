@@ -64,7 +64,6 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
-/// Disable spinner/scroll animation without changing the rest of the theme.
 pub fn set_reduce_motion(ctx: &egui::Context, reduce: bool) {
     ctx.all_styles_mut(|style| {
         style.animation_time = if reduce { 0.0 } else { 0.2 };
@@ -76,8 +75,6 @@ pub fn set_reduce_motion(ctx: &egui::Context, reduce: bool) {
     });
 }
 
-/// A high-contrast focus ring drawn outside the target, so it survives
-/// scrolling and does not disappear into a selected fill.
 pub fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32) {
     painter.rect_stroke(
         rect.expand(3.0),

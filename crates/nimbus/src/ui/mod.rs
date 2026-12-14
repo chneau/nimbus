@@ -15,7 +15,6 @@ use crate::render::Renderer;
 use crate::settings::{Paths, Settings};
 use crate::shared::{MainMsg, MainTx, NavAction, Shared, UiInput, UiMsg};
 
-/// Menus only need a low-rate clock; input always wakes the loop immediately.
 const MENU_REPAINT: Duration = Duration::from_millis(500);
 
 pub struct UiInit {
