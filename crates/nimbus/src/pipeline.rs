@@ -203,6 +203,10 @@ fn video_thread(
     let mut last_loop = Instant::now();
     let mut last_gap_warn = Instant::now() - Duration::from_secs(1);
     let mut suppressed_gaps = 0u32;
+    let mut prev_recv_ms = 0f32;
+    let mut prev_decode_ms = 0f32;
+    let mut prev_stats_ms = 0f32;
+    let mut prev_put_ms = 0f32;
 
     loop {
         let loop_start = Instant::now();
@@ -219,6 +223,10 @@ fn video_thread(
                     queue = rx.len(),
                     waiting_for_keyframe,
                     since_output_ms = last_output.elapsed().as_secs_f32() * 1000.0,
+                    recv_ms = prev_recv_ms,
+                    decode_ms = prev_decode_ms,
+                    stats_lock_ms = prev_stats_ms,
+                    put_ms = prev_put_ms,
                     suppressed = suppressed_gaps,
                     "video consumer loop stalled"
                 );
@@ -273,6 +281,7 @@ fn video_thread(
             }
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        prev_recv_ms = loop_start.elapsed().as_secs_f32() * 1000.0;
         if !have_decoded && no_frame_since.is_none() {
             no_frame_since = Some(Instant::now());
         }
@@ -323,6 +332,7 @@ fn video_thread(
                 } else {
                     avg * 0.95 + ms * 0.05
                 };
+                prev_decode_ms = ms;
                 samples.push_back(decoded);
                 let cutoff = decoded
                     .checked_sub(Duration::from_secs(2))
@@ -363,6 +373,7 @@ fn video_thread(
                     target_next = None;
                     false
                 };
+                let lock_start = Instant::now();
                 {
                     let mut s = stats.lock();
                     s.backend = dec.backend();
@@ -378,6 +389,7 @@ fn video_thread(
                         s.target_skipped += 1;
                     }
                 }
+                prev_stats_ms = lock_start.elapsed().as_secs_f32() * 1000.0;
                 if target_skipped {
                     continue;
                 }
@@ -390,6 +402,7 @@ fn video_thread(
                     decoded,
                 });
                 let put_ms = put_start.elapsed().as_secs_f32() * 1000.0;
+                prev_put_ms = put_ms;
                 if put_ms >= 5.0 {
                     tracing::warn!(
                         stage = "mailbox_put",
