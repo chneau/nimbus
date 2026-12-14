@@ -96,7 +96,7 @@ impl VideoDecoder {
             match hardware.decode(data, pts, keyframe) {
                 Ok(frame) => return Ok(frame),
                 Err(error) => {
-                    if hardware.consecutive_errors >= 8 {
+                    if hardware.consecutive_errors >= 3 {
                         hardware_failure = Some(error);
                     } else {
                         return Err(error);
@@ -198,7 +198,7 @@ impl HardwareDecoder {
         }
         match self.queue(data, pts) {
             Ok(queued) => {
-                if !queued && !keyframe {
+                if !queued {
                     self.keyframe_needed = true;
                 }
                 if queued && keyframe {
