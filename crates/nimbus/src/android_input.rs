@@ -69,10 +69,16 @@ fn read_loop(proxy: EventLoopProxy<AppEvent>) {
         let mut connected = BTreeMap::<i32, State>::new();
         loop {
             let mut found = Vec::new();
-            env.with_local_frame(32, |env| -> jni::errors::Result<()> {
+            let polled = env.with_local_frame(32, |env| -> jni::errors::Result<()> {
                 found = read_devices(env, &class)?;
                 Ok(())
-            })?;
+            });
+            if let Err(error) = polled {
+                env.exception_clear();
+                tracing::warn!(%error, "Android gamepad poll failed; retrying");
+                std::thread::sleep(Duration::from_millis(500));
+                continue;
+            }
             let now = Instant::now();
             for (id, name, state) in &found {
                 let previous = connected.get(id).copied().unwrap_or_default();
