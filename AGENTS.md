@@ -153,9 +153,10 @@ mechanical review. Do not hand-format around either.
 | `crates/nimbus` | winit shell, egui UI, wgpu renderer, gilrs, cpal, orchestration | protocol definitions that belong in `xcloud` |
 
 Threads: **main** (winit; keyboard/controller to the stream), **gamepads**
-(blocks on gilrs), **ui** (egui + wgpu + app state), **xcloud-net** (`str0m`,
-sockets, data channels, `mio` waker), **video-decode**, **audio**, and two
-`tokio` workers for HTTP.
+(blocks on gilrs), **android-gamepads** (JNI `InputDevice` poll, Android only),
+**ui** (egui + wgpu + app state), **xcloud-net** (`str0m`, sockets, data
+channels, `mio` waker), **video-decode**, **audio**, and two `tokio` workers for
+HTTP.
 
 Non-negotiable invariants:
 
@@ -170,10 +171,12 @@ Non-negotiable invariants:
 - `Resolution` is a server capability selector (`android` / `windows` /
   `tizen`), not a local display preference. Do not change the high-bitrate
   profile's device name without a server-side reason.
-- Only Apple Silicon macOS, x86_64 Linux/Steam Deck, and x86_64 Windows are
-  supported. The compile-time gate in `crates/media/src/lib.rs` is
-  intentional; adding another platform is a product decision requiring explicit
-  approval. Windows prefers Media Foundation hardware decode with the bundled OpenH264 CPU fallback.
+- Only Apple Silicon macOS, x86_64/arm64 Linux/Steam Deck, x86_64 Windows and
+  arm64 Android are supported. The compile-time gate in
+  `crates/media/src/lib.rs` is intentional; adding another platform is a
+  product decision requiring explicit approval. Windows prefers Media
+  Foundation hardware decode with the bundled OpenH264 CPU fallback; Android
+  uses MediaCodec with the same OpenH264 fallback.
 - Account state is centralised in `Account`. Token caches, refreshes and the
   atomic `0600` token file are not bypassed by ad-hoc HTTP calls.
 - The UI is controller-first: every screen is reachable with D-pad/stick, A and
@@ -189,6 +192,10 @@ Non-negotiable invariants:
 - **REQUIRED**: Linux builds use static FFmpeg via `FFMPEG_DIR`
   (`mise run ffmpeg`). macOS never links FFmpeg. Windows builds OpenH264 from
   source and needs the MSVC toolchain plus `nasm`.
+- Android builds through `packaging/android` (Gradle 8.9, JDK 17, NDK
+  27.2.12479018, `cargo ndk -t arm64-v8a --platform 26`) and always passes
+  `--locked`; minSdk 26, targetSdk 35. Android links no FFmpeg: MediaCodec for
+  H.264 decode, OpenH264 as the CPU fallback, AAudio through cpal for output.
 - `mise.toml` tasks are the public command surface. Add or rename a task only
   when the README and this file are updated with it. There is no `test` or
   `bench` task because there is no test suite.
@@ -210,7 +217,8 @@ it as production-proven.
   a byte mismatch; exercise the changed path against the mock server or a
   throwaway `tmp/` harness.
 - **REQUIRED**: keep fallbacks. H.264 High→Main→Baseline, input v7/v8+, VA-API
-  hardware→software and VideoToolbox zero-copy→CPU must all remain valid paths.
+  hardware→software, VideoToolbox zero-copy→CPU and Android MediaCodec→OpenH264
+  must all remain valid paths.
 - **REQUIRED**: update `crates/xcloud/examples/mock_server.rs` when a client
   change needs a server side to prove it end to end.
 - **FORBIDDEN**: committing captured tokens, real account data, real console
@@ -231,6 +239,7 @@ There is no test suite. A change is proved by running the changed surface.
 | `media` decoder | `cargo build -p nimbus-media`; measure with a throwaway `tmp/` harness |
 | Windows | `packaging/windows/build.ps1` on Windows (MSVC + nasm), or the Windows CI workflow |
 | app, UI, renderer, input | `cargo build -p nimbus`, then `mise run mock` and drive the actual screen |
+| Android | `gradle -p packaging/android assembleDebug`, install the APK on a device, then drive the stream and read `logcat`/the app log |
 | packaging / Deck | `mise run bundle:macos`, `mise run deck:build` or `mise run release:deck` |
 | before push | `mise run lint` and the builds for every touched crate |
 
@@ -241,7 +250,8 @@ There is no test suite. A change is proved by running the changed surface.
   before the change ends. Never commit them.
 - **REQUIRED**: report exactly what was run and what was not. Platform limits
   are facts: VideoToolbox cannot be verified on Linux; Deck behaviour cannot be
-  verified on macOS.
+  verified on macOS; MediaCodec, AAudio and Android lifecycle behaviour cannot
+  be verified off-device.
 - **FORBIDDEN**: spending local time on unrelated crates when the touched
   crate's build answers the question; run the broader check once, after the
   last edit.
