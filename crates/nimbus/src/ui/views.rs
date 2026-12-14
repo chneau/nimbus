@@ -1022,18 +1022,20 @@ impl SettingsUi {
                 &mut self.settings.reduce_motion,
                 &[(false, "Off"), (true, "On")],
             );
-            self.changed |= choice(
-                ui,
-                "Fullscreen while playing",
-                &mut self.settings.fullscreen_on_stream,
-                &[(true, "On"), (false, "Off")],
-            );
-            self.changed |= choice(
-                ui,
-                "Start fullscreen",
-                &mut self.settings.start_fullscreen,
-                &[(true, "On"), (false, "Off")],
-            );
+            if !cfg!(target_os = "android") {
+                self.changed |= choice(
+                    ui,
+                    "Fullscreen while playing",
+                    &mut self.settings.fullscreen_on_stream,
+                    &[(true, "On"), (false, "Off")],
+                );
+                self.changed |= choice(
+                    ui,
+                    "Start fullscreen",
+                    &mut self.settings.start_fullscreen,
+                    &[(true, "On"), (false, "Off")],
+                );
+            }
             self.changed |= choice(
                 ui,
                 "Statistics overlay",
@@ -1041,9 +1043,11 @@ impl SettingsUi {
                 &[(true, "On"), (false, "Off")],
             );
             ui.label(
-                RichText::new(
-                    "Display and motion apply immediately. Start fullscreen applies on the next launch; market language and cloud region apply on the next stream.",
-                )
+                RichText::new(if cfg!(target_os = "android") {
+                    "Display and motion apply immediately; market language and cloud region apply on the next stream."
+                } else {
+                    "Display and motion apply immediately. Start fullscreen applies on the next launch; market language and cloud region apply on the next stream."
+                })
                 .color(TEXT_DIM),
             );
             let locales = [
