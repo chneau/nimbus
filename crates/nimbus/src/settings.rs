@@ -311,7 +311,7 @@ impl Default for Settings {
             fullscreen_on_stream: true,
             start_fullscreen: false,
             deadzone: 0.08,
-            audio_buffer_ms: 40,
+            audio_buffer_ms: if cfg!(target_os = "android") { 60 } else { 40 },
             audio_offset_ms: 0,
             rumble: true,
             keyboard_mouse: false,

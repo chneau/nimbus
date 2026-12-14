@@ -348,7 +348,7 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 | Keyboard mode | Gamepad mapping (WASD/keys act as controller) or Native keyboard |
 | Mouse mode | Right stick (speed-shaped camera movement) or Native mouse reports |
 | Mouse sensitivity | scales right-stick deflection or native mouse movement |
-| Audio buffer | 10–200 ms in 5 ms steps (default 40), applies next stream; the output callback re-primes to the target after a starvation, 48 kHz Opus with resampling when the device differs |
+| Audio buffer | 10–200 ms in 5 ms steps (default 40, 60 on Android), applies next stream; the output callback re-primes to the target after a starvation, 48 kHz Opus with resampling when the device differs |
 
 The stats overlay distinguishes presented, stream and target fps. It also
 reports queue, decode, render (with surface wait) and present wait, plus
