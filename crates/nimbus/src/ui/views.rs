@@ -68,6 +68,7 @@ pub fn draw(app: &mut App, ui: &mut Ui) -> bool {
         app.focus_reset_frames = 0;
     }
     app.focus_follow_frames = app.focus_follow_frames.saturating_sub(1);
+    app.scroll_to_top = false;
     focus_moved
 }
 
@@ -209,6 +210,7 @@ fn login(app: &mut App, ui: &mut Ui) {
     let mut open_url = None;
     let focus_reset = app.request_focus_reset;
     let login_scroll = egui::ScrollArea::vertical()
+        .id_salt("login")
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
@@ -365,6 +367,7 @@ fn home(app: &mut App, ui: &mut Ui) {
                     );
                     if r.clicked() {
                         app.tab = tab;
+                        app.scroll_to_top = true;
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -454,9 +457,13 @@ fn consoles(app: &mut App, ui: &mut Ui) {
     let mut start = None;
     let scroll = app.ui_scroll;
     let consoles_scroll = egui::ScrollArea::vertical()
+        .id_salt("consoles")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
+            if app.scroll_to_top {
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
             if scroll != egui::Vec2::ZERO {
                 ui.scroll_with_delta(scroll);
             }
@@ -735,9 +742,13 @@ fn cloud(app: &mut App, ui: &mut Ui) {
     let mut first = app.request_focus_reset;
     let scroll = app.ui_scroll;
     let cloud_scroll = egui::ScrollArea::vertical()
+        .id_salt("cloud")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
+            if app.scroll_to_top {
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
             if scroll != egui::Vec2::ZERO {
                 ui.scroll_with_delta(scroll);
             }
@@ -1661,9 +1672,13 @@ fn keys(app: &mut App, ui: &mut Ui) {
     let mut reset = false;
     let mut cancel = false;
     let scroll_area = egui::ScrollArea::vertical()
+        .id_salt("keys")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
+            if app.scroll_to_top {
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
             if scroll != egui::Vec2::ZERO {
                 ui.scroll_with_delta(scroll);
             }
@@ -1777,9 +1792,13 @@ fn settings(app: &mut App, ui: &mut Ui) {
     };
     let scroll = app.ui_scroll;
     let settings_scroll = egui::ScrollArea::vertical()
+        .id_salt("settings")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
+            if app.scroll_to_top {
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
             if scroll != egui::Vec2::ZERO {
                 ui.scroll_with_delta(scroll);
             }
@@ -1890,9 +1909,13 @@ fn doctor(app: &mut App, ui: &mut Ui) {
     };
     let scroll = app.ui_scroll;
     let doctor_scroll = egui::ScrollArea::vertical()
+        .id_salt("doctor")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
+            if app.scroll_to_top {
+                ui.scroll_to_cursor(Some(egui::Align::TOP));
+            }
             if scroll != egui::Vec2::ZERO {
                 ui.scroll_with_delta(scroll);
             }
@@ -2379,6 +2402,7 @@ fn streaming(app: &mut App, ui: &mut Ui) {
                         });
                         };
                         egui::ScrollArea::vertical()
+                            .id_salt("menu")
                             .max_height(menu_height - 40.0)
                             .auto_shrink([false, true])
                             .scroll_bar_visibility(
