@@ -256,10 +256,14 @@ impl Auth {
             if tokio::time::Instant::now() > deadline {
                 return Err(Error::Auth("The login code expired, please retry.".into()));
             }
-            match self.poll_device_code(code).await? {
-                DevicePoll::Pending => {}
-                DevicePoll::SlowDown => interval += Duration::from_secs(5),
-                DevicePoll::Complete(t) => return Ok(t),
+            match self.poll_device_code(code).await {
+                Ok(DevicePoll::Pending) => {}
+                Ok(DevicePoll::SlowDown) => interval += Duration::from_secs(5),
+                Ok(DevicePoll::Complete(t)) => return Ok(t),
+                Err(error) if crate::api::is_transient(&error) => {
+                    tracing::warn!(%error, "device code poll failed; retrying");
+                }
+                Err(error) => return Err(error),
             }
         }
     }

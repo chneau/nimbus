@@ -476,6 +476,7 @@ impl App {
             let code = match auth.start_device_code().await {
                 Ok(c) => c,
                 Err(e) => {
+                    tracing::warn!(%e, "device code request failed");
                     let _ = tx.send(Backend::DeviceCode(epoch, Err(e.to_string())));
                     let _ = waker.try_send(());
                     return;
@@ -491,7 +492,13 @@ impl App {
                 Ok::<_, xcloud::Error>(Arc::new(acc))
             }
             .await;
-            let _ = tx.send(Backend::LoggedIn(epoch, result.map_err(|e| e.to_string())));
+            let _ = tx.send(Backend::LoggedIn(
+                epoch,
+                result.map_err(|e| {
+                    tracing::warn!(%e, "Microsoft login failed");
+                    e.to_string()
+                }),
+            ));
             let _ = waker.try_send(());
         }));
     }

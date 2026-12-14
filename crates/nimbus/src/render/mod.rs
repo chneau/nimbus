@@ -1349,6 +1349,26 @@ impl Renderer {
             .write_buffer(&self.fsr_params, 0, bytemuck::bytes_of(&params));
     }
 
+    fn upload_egui_textures(&mut self, textures: &mut egui::TexturesDelta) {
+        for (id, deltas) in textures.set.drain() {
+            for delta in &deltas {
+                self.egui
+                    .update_texture(&self.device, &self.queue, id, delta);
+            }
+        }
+    }
+
+    fn free_egui_textures(&mut self, textures: &mut egui::TexturesDelta) {
+        for id in textures.free.drain() {
+            self.egui.free_texture(&id);
+        }
+    }
+
+    pub fn apply_egui_textures(&mut self, textures: &mut egui::TexturesDelta) {
+        self.upload_egui_textures(textures);
+        self.free_egui_textures(textures);
+    }
+
     pub fn render(
         &mut self,
         draw_video: bool,
@@ -1357,16 +1377,9 @@ impl Renderer {
         pixels_per_point: f32,
     ) -> Option<FrameInfo> {
         let mut textures = std::mem::take(&mut output.textures_delta);
-        for (id, deltas) in textures.set.drain() {
-            for delta in &deltas {
-                self.egui
-                    .update_texture(&self.device, &self.queue, id, delta);
-            }
-        }
+        self.upload_egui_textures(&mut textures);
         let result = self.render_inner(draw_video, Some((egui_ctx, output, pixels_per_point)));
-        for id in textures.free.drain() {
-            self.egui.free_texture(&id);
-        }
+        self.free_egui_textures(&mut textures);
         result
     }
 

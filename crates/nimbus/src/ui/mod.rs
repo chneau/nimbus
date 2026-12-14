@@ -454,7 +454,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
 
         let mut focus_moved = false;
         let ui_start = Instant::now();
-        let output = ctx.run_ui(raw, |ui| {
+        let mut output = ctx.run_ui(raw, |ui| {
             focus_moved = views::draw(&mut app, ui);
         });
         let ui_ms = ui_start.elapsed().as_secs_f32() * 1000.0;
@@ -510,6 +510,8 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                     info.presented_at,
                 );
             }
+        } else {
+            renderer.apply_egui_textures(&mut output.textures_delta);
         }
         if last_slow_log.elapsed() >= Duration::from_secs(1) {
             if loop_gap_ms >= 100.0 && !menu_open && app.stream.is_some() {
