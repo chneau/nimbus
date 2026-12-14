@@ -245,7 +245,40 @@ There is no test suite. A change is proved by running the changed surface.
 | app, UI, renderer, input | `cargo build -p nimbus`, then `mise run mock` and drive the actual screen |
 | Android | `gradle -p packaging/android assembleDebug`, install the APK on a device, then drive the stream and read `logcat`/the app log |
 | packaging / Deck | `mise run bundle:macos`, `mise run deck:build` or `mise run release:deck` |
-| before push | `mise run lint` and the builds for every touched crate |
+|before push|`mise run lint` and the builds for every touched crate|
+
+### Local builds
+
+GitHub Actions is slow and is only a gate. Build locally instead of waiting
+for an artifact.
+
+Android APK (package `dev.nimbus.nimbus`, arm64; `$HOME/Android` holds the
+toolchain and NDK 27.2.12479018 on this workstation):
+
+```sh
+export PATH=$HOME/Android/gradle-8.9/bin:$HOME/Android/jdk17/bin:$HOME/Android/cargo/bin:$PATH
+export RUSTUP_HOME=$HOME/Android/rustup CARGO_HOME=$HOME/Android/cargo
+export ANDROID_HOME=$HOME/Android/sdk
+export ANDROID_NDK_HOME=$HOME/Android/sdk/ndk/27.2.12479018
+export JAVA_HOME=$HOME/Android/jdk17
+gradle -p packaging/android assembleDebug
+scp packaging/android/app/build/outputs/apk/debug/app-debug.apk android:nimbus.apk
+ssh android 'su -c "pm install -r /data/data/com.termux/files/home/nimbus.apk"'
+```
+
+Linux x86_64 / Steam Deck (static FFmpeg prefix from `mise run ffmpeg`, or an
+existing `.deps/ffmpeg-linux-x64`):
+
+```sh
+FFMPEG_DIR=$PWD/.deps/ffmpeg-linux-x64 cargo build --release -p nimbus
+strip target/release/nimbus
+scp target/release/nimbus deck@steamdeck:/tmp/nimbus
+ssh deck@steamdeck 'cd ~/Applications && cp -p nimbus-bin nimbus.bak-$(date +%Y%m%d-%H%M%S) && install -m 755 /tmp/nimbus nimbus-bin'
+```
+
+Steam launches `~/Applications/nimbus`, which execs `nimbus-bin`; a running
+session keeps the old image until it is restarted, so replacing the file never
+kills an active stream.
 
 - **REQUIRED**: exercise the changed surface. For UI and streaming, use
   `mise run mock`, `NIMBUS_AUTOSTREAM=home` and `NIMBUS_SCREENSHOT=<png>` and
