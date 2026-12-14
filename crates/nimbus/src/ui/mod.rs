@@ -240,9 +240,10 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                     app.on_android_back();
                     woke = true;
                 }
-                UiMsg::SurfaceLost => {
+                UiMsg::SurfaceLost { ack } => {
                     surface_lost = true;
                     pending_pic = None;
+                    let _ = ack.send(());
                     woke = true;
                 }
                 UiMsg::NewSurface {

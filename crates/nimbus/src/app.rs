@@ -573,8 +573,15 @@ impl ApplicationHandler<AppEvent> for Shell {
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.release_mouse();
+        let (ack, acknowledged) = std::sync::mpsc::channel();
+        self.ui(UiMsg::SurfaceLost { ack });
+        if acknowledged
+            .recv_timeout(std::time::Duration::from_millis(500))
+            .is_err()
+        {
+            tracing::warn!("UI thread did not acknowledge surface loss");
+        }
         self.window = None;
-        self.ui(UiMsg::SurfaceLost);
         tracing::info!("Android surface lost");
     }
 

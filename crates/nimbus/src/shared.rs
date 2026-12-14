@@ -11,7 +11,9 @@ pub enum UiMsg {
     Input(UiInput),
     OpenMenu,
     AndroidBack,
-    SurfaceLost,
+    SurfaceLost {
+        ack: std::sync::mpsc::Sender<()>,
+    },
     NewSurface {
         surface: wgpu::Surface<'static>,
         width: u32,
