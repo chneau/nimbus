@@ -345,8 +345,8 @@ is trivial.
   in its reply.
 - When asked to file one: search open issues first, then use a short,
   specific, imperative title. Include context, reproduction steps, expected vs
-  actual, platform (Apple Silicon macOS / Steam Deck), commit or build, and
-  redacted logs.
+  actual, platform (Apple Silicon macOS / Steam Deck / Windows / Android),
+  commit or build, and redacted logs.
 - Label by area when the repository has labels: `crate` (`xcloud`, `media`,
   `nimbus`), `platform`, `protocol`, `performance`, `packaging`, `ci`,
   `security`, `tech-debt`. Do not invent a label that the repository does not
