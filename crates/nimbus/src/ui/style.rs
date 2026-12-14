@@ -3,6 +3,7 @@ use egui::{Color32, Stroke};
 pub const ACCENT: Color32 = Color32::from_rgb(16, 124, 16);
 pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(58, 196, 58);
 pub const BG: Color32 = Color32::from_rgb(10, 12, 11);
+pub const BG_SHELL: Color32 = Color32::from_rgb(14, 16, 15);
 pub const BG_CARD: Color32 = Color32::from_rgb(28, 32, 30);
 pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(38, 44, 41);
 pub const TEXT_DIM: Color32 = Color32::from_rgb(150, 160, 155);

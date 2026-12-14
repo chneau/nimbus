@@ -11,7 +11,9 @@ use xcloud::stream::CodecPreference;
 
 use super::app::{App, DoctorAction, Load, LoginState, Screen, StreamTarget, Tab};
 use super::images::Images;
-use super::style::{ACCENT, ACCENT_BRIGHT, BG_CARD, BG_CARD_HOVER, TEXT_DIM, paint_focus_ring};
+use super::style::{
+    ACCENT, ACCENT_BRIGHT, BG_CARD, BG_CARD_HOVER, BG_SHELL, TEXT_DIM, paint_focus_ring,
+};
 use crate::settings::{
     KeyAction, Keybinds, MouseMode, PresentPref, Preset, Settings, UI_SCALES, Upscaling,
 };
@@ -122,6 +124,9 @@ fn mask_scroll_edges_at<R>(
     bottom: f32,
     mask: f32,
 ) {
+    if ui.ctx().input(|i| i.has_touch_screen()) {
+        return;
+    }
     let viewport = output.inner_rect;
     let max_offset = (output.content_size.y - viewport.height()).max(0.0);
     if max_offset <= 0.0 || viewport.height() <= mask * 2.0 {
@@ -320,7 +325,7 @@ fn login(app: &mut App, ui: &mut Ui) {
         }
     });
         });
-    mask_scroll_edges(ui, &login_scroll, Color32::BLACK);
+    mask_scroll_edges(ui, &login_scroll, BG_SHELL);
     if let Some(url) = open_url {
         let _ = webbrowser::open(&url);
     }
@@ -339,7 +344,7 @@ fn home(app: &mut App, ui: &mut Ui) {
         .frame(
             Frame::new()
                 .inner_margin(Margin::symmetric(24, 14))
-                .fill(Color32::from_rgb(14, 16, 15)),
+                .fill(BG_SHELL),
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -387,22 +392,35 @@ fn home(app: &mut App, ui: &mut Ui) {
             });
         });
     egui::Panel::bottom("hints")
-        .frame(Frame::new().inner_margin(Margin::symmetric(24, 8)).fill(Color32::from_rgb(14, 16, 15)))
+        .frame(
+            Frame::new()
+                .inner_margin(Margin {
+                    left: 24,
+                    right: 24,
+                    top: 8,
+                    bottom: if cfg!(target_os = "android") { 20 } else { 8 },
+                })
+                .fill(BG_SHELL),
+        )
         .show(ui, |ui| {
+            let hints = if cfg!(target_os = "android") {
+                "Drag  scroll      Tap  select      Tap in stream  menu"
+            } else {
+                "LB / RB  switch tabs      A  select      B  back      Y  refresh      Right stick  scroll      View + Menu  in-game menu"
+            };
             ui.add(
-                egui::Label::new(
-                    RichText::new("LB / RB  switch tabs      A  select      B  back      Y  refresh      Right stick  scroll      View + Menu  in-game menu")
-                        .size(14.0)
-                        .color(TEXT_DIM),
-                )
-                .wrap(),
+                egui::Label::new(RichText::new(hints).size(14.0).color(TEXT_DIM)).wrap(),
             );
         });
     if app.tab == Tab::Doctor && matches!(app.doctor.report, Load::NotLoaded) {
         app.refresh_doctor();
     }
     egui::CentralPanel::default()
-        .frame(Frame::new().inner_margin(Margin::symmetric(24, 18)))
+        .frame(
+            Frame::new()
+                .inner_margin(Margin::symmetric(24, 18))
+                .fill(BG_SHELL),
+        )
         .show(ui, |ui| match app.tab {
             Tab::Consoles => consoles(app, ui),
             Tab::Cloud => cloud(app, ui),
@@ -560,7 +578,7 @@ fn consoles(app: &mut App, ui: &mut Ui) {
                 }
             }
         });
-    mask_scroll_edges(ui, &consoles_scroll, Color32::BLACK);
+    mask_scroll_edges(ui, &consoles_scroll, BG_SHELL);
     if let Some(t) = start {
         app.start_stream(t);
     }
@@ -753,7 +771,7 @@ fn cloud(app: &mut App, ui: &mut Ui) {
                 }
             }
         });
-    mask_scroll_edges(ui, &cloud_scroll, Color32::BLACK);
+    mask_scroll_edges(ui, &cloud_scroll, BG_SHELL);
     if clear_search {
         app.search.clear();
     }
@@ -1708,7 +1726,7 @@ fn keys(app: &mut App, ui: &mut Ui) {
     mask_scroll_edges_at(
         ui,
         &scroll_area,
-        Color32::BLACK,
+        BG_SHELL,
         bottom,
         settings_mask(ui, bottom, scroll_bottom_margin(ui)),
     );
@@ -1800,7 +1818,7 @@ fn settings(app: &mut App, ui: &mut Ui) {
     mask_scroll_edges_at(
         ui,
         &settings_scroll,
-        Color32::BLACK,
+        BG_SHELL,
         bottom,
         settings_mask(ui, bottom, scroll_bottom_margin(ui)),
     );
@@ -2011,7 +2029,7 @@ fn doctor(app: &mut App, ui: &mut Ui) {
     mask_scroll_edges_at(
         ui,
         &doctor_scroll,
-        Color32::BLACK,
+        BG_SHELL,
         bottom,
         settings_mask(ui, bottom, scroll_bottom_margin(ui)),
     );
@@ -2166,9 +2184,11 @@ fn streaming(app: &mut App, ui: &mut Ui) {
                     .corner_radius(20.0)
                     .inner_margin(Margin::symmetric(18, 10))
                     .show(ui, |ui| {
-                        ui.label(
-                            "View + Menu (or Esc) opens the menu  ·  F1 stats  ·  F11 fullscreen",
-                        );
+                        ui.label(if cfg!(target_os = "android") {
+                            "Tap to open the menu"
+                        } else {
+                            "View + Menu (or Esc) opens the menu  ·  F1 stats  ·  F11 fullscreen"
+                        });
                     });
             });
         ctx.request_repaint_after(Duration::from_millis(500));
@@ -2290,7 +2310,9 @@ fn streaming(app: &mut App, ui: &mut Ui) {
                             {
                                 action = Some("stats");
                             }
-                            if big_button(ui, "Toggle fullscreen").clicked() {
+                            if !cfg!(target_os = "android")
+                                && big_button(ui, "Toggle fullscreen").clicked()
+                            {
                                 action = Some("fullscreen");
                             }
                             if big_button(ui, "Request keyframe").clicked() {
