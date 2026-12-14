@@ -67,7 +67,7 @@ def cargoProfile = project.findProperty("nimbusProfile") ?: "release"
 
 tasks.register("cargoBuild", Exec) {
     workingDir repoRoot
-    commandLine "cargo", "ndk", "-t", "arm64-v8a", "--platform", "26", "-o", jniDir, "build", "-p", "nimbus", "--lib", "--profile", cargoProfile
+    commandLine "cargo", "ndk", "-t", "arm64-v8a", "--platform", "26", "-o", jniDir, "build", "-p", "nimbus", "--lib", "--profile", cargoProfile, "--locked"
     inputs.property("cargoProfile", cargoProfile)
     inputs.files(fileTree("${repoRoot}/crates"), "${repoRoot}/Cargo.toml", "${repoRoot}/Cargo.lock")
     outputs.dir jniDir
