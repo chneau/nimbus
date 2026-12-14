@@ -203,8 +203,6 @@ struct Shell {
     touch_tap: bool,
     mouse_captured: bool,
     mouse_buttons: u8,
-    #[cfg(target_os = "android")]
-    keep_on: bool,
     mouse_samples: VecDeque<(Instant, f64, f64)>,
     error: Option<anyhow::Error>,
 }
@@ -823,11 +821,6 @@ impl ApplicationHandler<AppEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        #[cfg(target_os = "android")]
-        if self.keep_on != self.shared.is_streaming() {
-            self.keep_on = self.shared.is_streaming();
-            crate::set_keep_screen_on(self.keep_on);
-        }
         if self.mouse_captured
             && (!self.shared.keyboard_mouse()
                 || self.shared.menu_open()
@@ -933,8 +926,6 @@ fn run(event_loop: EventLoop<AppEvent>, paths: Paths, settings: Settings) -> Res
         touch_tap: false,
         mouse_captured: false,
         mouse_buttons: 0,
-        #[cfg(target_os = "android")]
-        keep_on: false,
         mouse_samples: VecDeque::new(),
         error: None,
     };

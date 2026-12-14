@@ -64,10 +64,6 @@ pub(crate) fn init_sustained_performance(app: &winit::platform::android::activit
 static DISPLAY_HZ_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 #[cfg(target_os = "android")]
-static ACTIVITY_PTR: std::sync::atomic::AtomicPtr<std::ffi::c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-
-#[cfg(target_os = "android")]
 pub(crate) fn display_hz() -> f32 {
     f32::from_bits(DISPLAY_HZ_BITS.load(std::sync::atomic::Ordering::Relaxed))
 }
@@ -118,26 +114,7 @@ pub(crate) fn init_display(app: &winit::platform::android::activity::AndroidApp)
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn set_keep_screen_on(on: bool) {
-    use std::sync::atomic::Ordering;
-
-    let activity = ACTIVITY_PTR.load(Ordering::Relaxed);
-    if activity.is_null() {
-        return;
-    }
-    let flag = ndk_sys::AWINDOW_FLAG_KEEP_SCREEN_ON as u32;
-    unsafe {
-        ndk_sys::ANativeActivity_setWindowFlags(
-            activity.cast(),
-            if on { flag } else { 0 },
-            if on { 0 } else { flag },
-        );
-    }
-}
-
-#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    ACTIVITY_PTR.store(app.activity_as_ptr(), std::sync::atomic::Ordering::Relaxed);
     app::android_main(app);
 }
