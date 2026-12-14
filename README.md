@@ -131,8 +131,9 @@ Runtime work, grouped by where it removes latency or jitter:
   request an immediate repaint, while idle menus do not spin.
 * F1 and the diagnostics export break latency into queue, decode, render,
   surface wait, present wait and input path; recent additions log
-  `video_loop_gap`, `queue_wait_ms`, `avcodec_send/receive` and `mailbox_put`
-  when a stage exceeds its threshold.
+  `video_loop_gap`, `rtp arrival gap`, `net wake late`, `surface acquire
+  blocked`, `present blocked`, `queue_wait_ms`, `avcodec_send/receive` and
+  `mailbox_put` when a stage exceeds its threshold.
 * Reconnects use bounded backoff (1, 2, 4, 8, 15 s), cancelling during connect
   stops the startup task, and shutdown cleans up the session rather than
   leaving a worker running.
@@ -148,9 +149,84 @@ Runtime work, grouped by where it removes latency or jitter:
 * SteamOS pins the UI scale to 1 for the 1280×800 panel, so no scale-factor
   environment variable is needed.
 
-If you see periodic 100–400 ms hitches on Steam, disable the Steam Overlay for
-Nimbus: the overlay hooks the Vulkan present path. In local stall captures the
-stream still reported normal RTT, decode time and no packet loss.
+### Steam Deck jitter investigation
+
+Measured on a Steam Deck OLED against an Xbox Series X: 60 fps, ~17 Mbps,
+4–6 ms reported latency, RTT 2–3 ms. The complaint was "a mini freeze every
+0.5 s for about 5 s, every few minutes".
+
+**What actually caused it**
+
+1. Logging blocked the streaming threads. `TeeWriter` wrote and flushed stdout
+   on the caller's thread before touching the file. Under Steam, stdout is a
+   pipe to journald; a write blocked ~180 ms. The video consumer's own
+   `video_loop_gap` warning went through that path, so every blocked write
+   produced another gap, which produced another blocked write: 5 s of stutter
+   from a single 180 ms hiccup, and audio starved in the same windows. Log
+   writes now go to a bounded queue drained by one `log-writer` thread.
+2. Keyframe thrash. One dropped frame requested a keyframe immediately; the
+   large IDR burst then lost packets, requested again, and the pipeline parked
+   waiting for a keyframe several times per second. Requests now back off
+   0.5 → 1 → 2 → 4 s and reset only when a keyframe arrives. Locally dropped
+   frames are also marked `keyframe_needed`, so the decoder stops being fed a
+   broken reference chain after a queue overflow.
+3. Playout target stepped 20 ms in one go when jitter crossed half the target,
+   which scheduled one frame 20 ms later than the natural cadence. It now
+   converges at 2 ms per frame. (Only applies with playout enabled; the Deck
+   default keeps it off.)
+4. 60 fps content on the 90 Hz OLED panel, held for one or two refreshes. Fix
+   is per game, not in the client: Performance tab, refresh rate 60 Hz. The
+   overlay then reports `present 16-17 ms` instead of `11-22 ms`.
+
+**Steam Deck system settings that matter**
+
+* Wi-Fi power save must stay off (`iw dev wlan0 get power_save`); NetworkManager
+  can re-enable it after suspend. It parks the radio between beacons.
+* PCIe ASPM for the Wi-Fi card is already disabled on SteamOS
+  (`l1_aspm=1`, `power/control=on` mean "no ASPM" in the sysfs encoding), so
+  the usual WifiOptimizer tweak is a no-op there.
+* Pin the access point to the current BSSID from Doctor, or with
+  `nmcli connection modify <uuid> 802-11-wireless.bssid <bssid>`. While the
+  channel is unpinned, wpa_supplicant scans for other access points and each
+  scan freezes the stream for about 0.2 s. Pinning reconnects Wi-Fi and is
+  undone by "Unpin Wi-Fi BSSID" in the same screen.
+* Disable the Steam Overlay per game: it hooks the Vulkan present path.
+
+**Ruled out, with evidence**
+
+* Zero-copy: with it off the same 50–180 ms stalls persisted and reported
+  latency rose from 4 ms to 9–16 ms. Not the cause, and not worth disabling.
+* Buffer tuning (`net.core.rmem_max`, qdisc and driver queues): nothing was
+  dropping. UDP `RcvbufErrors` 0, AP `tx_dropped`/`dropped` 0, `tx retries` 0,
+  `beacon loss` 0.
+* Wi-Fi low-latency lock (`WIFI_MODE_FULL_LOW_LATENCY` through `WifiManager`):
+  lock held, gaps unchanged.
+* Present mode and swapchain latency: the Deck already runs Mailbox with
+  `desired_maximum_frame_latency = 1`, and present intervals stayed 16–18 ms
+  through every stall.
+* GPU or clock collapse: `gpu_busy_percent` 0 %, `sclk` steady, no throttle,
+  thermal or power-supply events in the kernel log.
+* Application locks: the stall log shows `stats_lock_ms` and `put_ms` at
+  microseconds, and wchan sampling during stalls found the consumer in `recv`
+  or `futex_do_wait` with no competing CPU user (gamescope, Steam and PipeWire
+  2–8 % each).
+
+**Telling a client stall from a console or path stall**
+
+The 30 s stats line and the stall warnings carry enough to attribute a hitch:
+
+* `video rtp arrival gap gap_ms=180 rtp_delta_ms=16` means the timestamps
+  advanced one frame while wall clock advanced ten: datagrams were held and
+  released in a clump, so the console and encoder are fine and the path is the
+  suspect. Comparing with `rtp_delta_ms ≈ gap_ms` instead points at the console
+  pausing capture.
+* `net wake late` counts net-thread wakeups later than the poll deadline; a
+  non-zero count means the process, not the wire, was late.
+* `surface acquire blocked` and `present blocked` separate a compositor that
+  withholds swapchain images from a late submit.
+* Pinging the console at 20 Hz while streaming is the decisive test: RTT
+  spikes that line up with the stalls, and drain in descending order, are the
+  path; clean RTT during a stall means the source paused.
 
 On a Steam Deck OLED (90 Hz panel), set the per-game refresh rate to 60 Hz for
 Nimbus in the Performance tab of the quick access menu. xCloud sends 60 fps, and
