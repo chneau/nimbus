@@ -1924,7 +1924,11 @@ impl App {
                             audio_kbps = format!("{:.0}", s.net.audio_kbps),
                             audio_packets = s.audio_stats.decoded_packets,
                             audio_underruns = s.audio_stats.underruns,
+                            audio_overruns = s.audio_stats.overruns,
                             audio_queue_ms = format!("{:.1}", s.audio_stats.queue_ms),
+                            audio_target_ms = s.audio_stats.target_ms,
+                            audio_device_ms = format!("{:.1}", s.audio_stats.device_latency_ms),
+                            audio_opened = s.audio_stats.opened,
                             rtt_ms = s.net.rtt_ms.map(|v| format!("{v:.1}")),
                             candidate = s.net.candidate.as_deref(),
                             "stream stats"
