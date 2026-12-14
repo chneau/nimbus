@@ -350,7 +350,7 @@ fn fill<T: Sample + FromSample<f32>>(
     let mut j = jitter.lock();
     let frames = out.len() / channels;
     let available = j.samples.len() / 2;
-    let prime = j.prime.max(frames.saturating_mul(2)).max(2);
+    let prime = (j.prime + frames).max(frames.saturating_mul(2)).max(2);
     if !j.playing && available >= prime {
         j.playing = true;
         j.starving = false;

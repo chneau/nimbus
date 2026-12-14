@@ -29,7 +29,6 @@ uuid.workspace = true
 sha2.workspace = true
 
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "android-native-activity"] }
-cpal = "0.18"
 wgpu = "30"
 egui = { version = "0.38", features = ["default_fonts"] }
 egui-wgpu = { version = "0.38", default-features = false, features = ["macos-window-resize-jitter-fix"] }
@@ -52,9 +51,11 @@ tar.workspace = true
 flate2.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = "0.18"
 gilrs = "0.11"
 
 [target.'cfg(target_os = "android")'.dependencies]
+cpal = { version = "0.18", features = ["realtime"] }
 jni = "0.22"
 ndk-context = "0.1"
 rustls-platform-verifier = "0.7"
