@@ -392,7 +392,12 @@ fn video_thread(
                     }
                 }
             }
-            Ok(None) => {}
+            Ok(None) => {
+                if !waiting_for_keyframe && dec.needs_keyframe() {
+                    waiting_for_keyframe = true;
+                    request_keyframe(&shared);
+                }
+            }
             Err(e) => {
                 if !have_decoded {
                     if !first_error_logged {
