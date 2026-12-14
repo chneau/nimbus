@@ -91,19 +91,27 @@ impl VideoDecoder {
         pts: i64,
         keyframe: bool,
     ) -> Result<Option<VideoFrame>, MediaError> {
+        let mut hardware_failure = None;
         if let Some(hardware) = self.hardware.as_mut() {
             match hardware.decode(data, pts, keyframe) {
                 Ok(frame) => return Ok(frame),
                 Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        "hardware H.264 decode failed; falling back to OpenH264"
-                    );
-                    self.hardware = None;
-                    self.software = Some(SoftwareDecoder::new(self.pool.clone())?);
-                    return Err(error);
+                    if hardware.consecutive_errors >= 8 {
+                        hardware_failure = Some(error);
+                    } else {
+                        return Err(error);
+                    }
                 }
             }
+        }
+        if let Some(error) = hardware_failure {
+            tracing::warn!(
+                %error,
+                "hardware H.264 decode failed repeatedly; falling back to OpenH264"
+            );
+            self.hardware = None;
+            self.software = Some(SoftwareDecoder::new(self.pool.clone())?);
+            return Err(error);
         }
         match self.software.as_mut() {
             Some(software) => software.decode(data, pts, keyframe),
@@ -157,6 +165,7 @@ impl HardwareDecoder {
         format.set_i32("priority", 0);
         format.set_i32("color-format", COLOR_FORMAT_SEMIPLANAR);
         format.set_i32("frame-rate", 60);
+        format.set_i32("max-input-size", width_i32 * height_i32 * 2);
         let codec = MediaCodec::from_decoder_type(AVC_MIME)
             .ok_or_else(|| MediaError::Init("MediaCodec has no H.264 decoder".into()))?;
         codec
@@ -189,6 +198,9 @@ impl HardwareDecoder {
         }
         match self.queue(data, pts) {
             Ok(queued) => {
+                if !queued && !keyframe {
+                    self.keyframe_needed = true;
+                }
                 if queued && keyframe {
                     self.keyframe_needed = false;
                 }
@@ -384,7 +396,7 @@ impl HardwareDecoder {
         let (layout, planes, plane_count, total) = match self.color_format {
             COLOR_FORMAT_PLANAR => {
                 let chroma_stride = stride / 2;
-                let chroma_bytes = chroma_stride * chroma_height;
+                let chroma_bytes = chroma_stride * (slice_height / 2);
                 (
                     PixelLayout::Yuv420p,
                     [
