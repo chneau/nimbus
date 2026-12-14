@@ -315,6 +315,8 @@ pub struct App {
     pub scroll_to_top: bool,
     pub menu_just_opened: bool,
     pub stats_cache: Option<(Instant, Vec<String>)>,
+    present_blocked: u32,
+    last_present_warn: Instant,
     pub ui_scroll: egui::Vec2,
     pub key_capture: Option<KeyAction>,
     pub controller_tex: Option<egui::TextureHandle>,
@@ -404,6 +406,8 @@ impl App {
             scroll_to_top: false,
             menu_just_opened: false,
             stats_cache: None,
+            present_blocked: 0,
+            last_present_warn: Instant::now(),
             ui_scroll: egui::Vec2::ZERO,
             key_capture: None,
             controller_tex: None,
@@ -1327,7 +1331,19 @@ impl App {
         s.latency_ms = ema(s.latency_ms, ms(pic.arrival, presented));
         s.queue_ms = ema(s.queue_ms, ms(pic.arrival, pic.decode_start));
         s.render_ms = ema(s.render_ms, ms(pic.decoded, submitted));
-        s.present_wait_ms = ema(s.present_wait_ms, ms(submitted, presented));
+        let present_ms = ms(submitted, presented);
+        s.present_wait_ms = ema(s.present_wait_ms, present_ms);
+        if present_ms >= 50.0 {
+            self.present_blocked = self.present_blocked.saturating_add(1);
+            if self.last_present_warn.elapsed() >= Duration::from_secs(1) {
+                self.last_present_warn = Instant::now();
+                tracing::warn!(
+                    ms = format!("{present_ms:.1}"),
+                    count = self.present_blocked,
+                    "present blocked"
+                );
+            }
+        }
         s.surface_wait_ms = ema(s.surface_wait_ms, surface_wait);
         if let Some(sess) = &s.session {
             let h = &sess.handle;

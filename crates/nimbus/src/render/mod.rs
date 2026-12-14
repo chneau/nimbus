@@ -163,6 +163,8 @@ pub struct Renderer {
     occluded: bool,
     surface_timeouts: u32,
     last_timeout_warn: Instant,
+    surface_blocked: u32,
+    last_surface_warn: Instant,
 
     pipeline: wgpu::RenderPipeline,
     rgb_pipeline: wgpu::RenderPipeline,
@@ -636,6 +638,8 @@ impl Renderer {
             occluded: false,
             surface_timeouts: 0,
             last_timeout_warn: Instant::now(),
+            surface_blocked: 0,
+            last_surface_warn: Instant::now(),
             pipeline,
             rgb_pipeline,
             blit_pipeline,
@@ -1417,6 +1421,17 @@ impl Renderer {
             }
         };
         let surface_wait_ms = surface_start.elapsed().as_secs_f32() * 1000.0;
+        if surface_wait_ms >= 50.0 {
+            self.surface_blocked = self.surface_blocked.saturating_add(1);
+            if self.last_surface_warn.elapsed() >= Duration::from_secs(1) {
+                self.last_surface_warn = Instant::now();
+                tracing::warn!(
+                    ms = format!("{surface_wait_ms:.1}"),
+                    count = self.surface_blocked,
+                    "surface acquire blocked"
+                );
+            }
+        }
         let offscreen = match (&frame, &self.screenshot) {
             (None, Some(_)) => Some(self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("offscreen"),
