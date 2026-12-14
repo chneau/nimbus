@@ -152,6 +152,13 @@ If you see periodic 100–400 ms hitches on Steam, disable the Steam Overlay for
 Nimbus: the overlay hooks the Vulkan present path. In local stall captures the
 stream still reported normal RTT, decode time and no packet loss.
 
+On a Steam Deck OLED (90 Hz panel), set the per-game refresh rate to 60 Hz for
+Nimbus in the Performance tab of the quick access menu. xCloud sends 60 fps, and
+a 90 Hz scanout holds each frame for one or two refreshes, which reads as
+constant micro-stutter at 4 ms pipeline latency. The stats overlay shows the
+present interval spread (`present 11-22 ms` on a 90 Hz panel, `16-17 ms` at
+60 Hz).
+
 ## Features
 
 * Microsoft sign-in with a **device code + QR code** (scan it from your phone,
