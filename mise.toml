@@ -96,6 +96,10 @@ run = "packaging/linux/release.sh"
 description = "Build the Android arm64 debug APK (needs Android SDK/NDK and Gradle)"
 run = "gradle -p packaging/android assembleDebug"
 
+[tasks."android:fast"]
+description = "Build the Android APK with LTO and parallel codegen disabled (faster local iteration)"
+run = "gradle -p packaging/android -PnimbusProfile=android-fast assembleDebug"
+
 [tasks."windows:build"]
 description = "Build the Windows release ZIP"
 run = "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1"
