@@ -201,6 +201,8 @@ fn video_thread(
     let mut target_next: Option<Instant> = None;
     let mut target_fps = 0u32;
     let mut last_loop = Instant::now();
+    let mut last_gap_warn = Instant::now() - Duration::from_secs(1);
+    let mut suppressed_gaps = 0u32;
 
     loop {
         let loop_start = Instant::now();
@@ -210,14 +212,21 @@ fn video_thread(
             st.arrival_gaps = st.arrival_gaps.saturating_add(1);
             st.arrival_gap_max_ms = st.arrival_gap_max_ms.max(gap_ms);
             drop(st);
-            tracing::warn!(
-                stage = "video_loop_gap",
-                gap_ms,
-                queue = rx.len(),
-                waiting_for_keyframe,
-                since_output_ms = last_output.elapsed().as_secs_f32() * 1000.0,
-                "video consumer loop stalled"
-            );
+            if loop_start.duration_since(last_gap_warn) >= Duration::from_secs(1) {
+                tracing::warn!(
+                    stage = "video_loop_gap",
+                    gap_ms,
+                    queue = rx.len(),
+                    waiting_for_keyframe,
+                    since_output_ms = last_output.elapsed().as_secs_f32() * 1000.0,
+                    suppressed = suppressed_gaps,
+                    "video consumer loop stalled"
+                );
+                last_gap_warn = loop_start;
+                suppressed_gaps = 0;
+            } else {
+                suppressed_gaps = suppressed_gaps.saturating_add(1);
+            }
         }
         last_loop = loop_start;
         let f = match rx.recv_timeout(Duration::from_millis(250)) {
