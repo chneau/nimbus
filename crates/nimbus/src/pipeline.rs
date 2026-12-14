@@ -492,17 +492,31 @@ fn audio_thread(
     let mut out: Option<AudioOut> = None;
     let mut retry_at = Instant::now();
     let mut pcm = Vec::with_capacity(4096);
+    let mut last_timestamp: Option<u32> = None;
+    let mut last_frames = 0usize;
     while let Ok(p) = rx.recv() {
         if muted {
             continue;
         }
+        let gap = match (last_timestamp, last_frames) {
+            (Some(previous), frames) if frames > 0 => {
+                let delta = p.rtp_timestamp.wrapping_sub(previous) as i64;
+                (delta > frames as i64 + 48).then_some((delta - frames as i64) as usize)
+            }
+            _ => None,
+        };
+        last_timestamp = Some(p.rtp_timestamp);
         pcm.clear();
+        if let Some(gap) = gap {
+            pcm.resize(gap.min(24_000) * 2, 0.0);
+        }
         if let Err(e) = dec.decode(&p.data, &mut pcm) {
             stats.decode_error();
             tracing::debug!("opus: {e}");
             continue;
         }
         stats.decoded();
+        last_frames = pcm.len() / 2 - gap.unwrap_or(0).min(24_000);
         if out.as_ref().is_some_and(AudioOut::failed) {
             stats.closed();
             out = None;
