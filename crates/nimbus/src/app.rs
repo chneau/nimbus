@@ -852,6 +852,7 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
     let settings = Settings::load(&paths.settings());
     tracing::info!(log = %log_path.display(), "starting Nimbus");
     crate::init_tls(&android_app);
+    crate::init_sustained_performance(&android_app);
 
     let event_loop = match EventLoop::<AppEvent>::with_user_event()
         .with_android_app(android_app)
