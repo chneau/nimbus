@@ -197,7 +197,10 @@ struct Shell {
     pads: Gamepads,
     modifiers: ModifiersState,
     pointer: egui::Pos2,
-    touch_menu: bool,
+    touch_id: Option<u64>,
+    touch_origin: egui::Pos2,
+    touch_started: Instant,
+    touch_tap: bool,
     mouse_captured: bool,
     mouse_buttons: u8,
     mouse_samples: VecDeque<(Instant, f64, f64)>,
@@ -649,33 +652,36 @@ impl ApplicationHandler<AppEvent> for Shell {
                     winit::event::TouchPhase::Ended => egui::TouchPhase::End,
                     winit::event::TouchPhase::Cancelled => egui::TouchPhase::Cancel,
                 };
-                self.ui(UiMsg::Input(UiInput::Touch { pos, phase }));
-                if self.touch_menu {
-                    if matches!(
-                        touch.phase,
-                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
-                    ) {
-                        self.touch_menu = false;
-                    }
+                if self.touch_id.is_some_and(|id| id != touch.id) {
                     return;
                 }
-                if matches!(touch.phase, winit::event::TouchPhase::Started)
-                    && self.shared.is_streaming()
-                    && !self.shared.menu_open()
-                {
-                    self.touch_menu = true;
-                    self.ui(UiMsg::OpenMenu);
-                    return;
+                if matches!(touch.phase, winit::event::TouchPhase::Started) {
+                    self.touch_id = Some(touch.id);
+                    self.touch_origin = pos;
+                    self.touch_started = Instant::now();
+                    self.touch_tap = true;
                 }
-                self.pointer = pos;
-                self.ui(UiMsg::Input(UiInput::PointerMoved(pos)));
+                self.ui(UiMsg::Input(UiInput::Touch {
+                    id: touch.id,
+                    pos,
+                    phase,
+                }));
                 match touch.phase {
                     winit::event::TouchPhase::Started => {
+                        self.pointer = pos;
+                        self.ui(UiMsg::Input(UiInput::PointerMoved(pos)));
                         self.ui(UiMsg::Input(UiInput::PointerButton {
                             pos,
                             button: egui::PointerButton::Primary,
                             pressed: true,
                         }));
+                    }
+                    winit::event::TouchPhase::Moved => {
+                        if pos.distance(self.touch_origin) > 8.0 {
+                            self.touch_tap = false;
+                        }
+                        self.pointer = pos;
+                        self.ui(UiMsg::Input(UiInput::PointerMoved(pos)));
                     }
                     winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
                         self.ui(UiMsg::Input(UiInput::PointerButton {
@@ -683,8 +689,17 @@ impl ApplicationHandler<AppEvent> for Shell {
                             button: egui::PointerButton::Primary,
                             pressed: false,
                         }));
+                        self.ui(UiMsg::Input(UiInput::PointerGone));
+                        if self.touch_tap
+                            && matches!(touch.phase, winit::event::TouchPhase::Ended)
+                            && self.touch_started.elapsed() < Duration::from_millis(500)
+                            && self.shared.is_streaming()
+                            && !self.shared.menu_open()
+                        {
+                            self.ui(UiMsg::OpenMenu);
+                        }
+                        self.touch_id = None;
                     }
-                    winit::event::TouchPhase::Moved => {}
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -887,7 +902,10 @@ fn run(event_loop: EventLoop<AppEvent>, paths: Paths, settings: Settings) -> Res
         pads: Gamepads::new(),
         modifiers: ModifiersState::empty(),
         pointer: egui::Pos2::ZERO,
-        touch_menu: false,
+        touch_id: None,
+        touch_origin: egui::Pos2::ZERO,
+        touch_started: Instant::now(),
+        touch_tap: false,
         mouse_captured: false,
         mouse_buttons: 0,
         mouse_samples: VecDeque::new(),

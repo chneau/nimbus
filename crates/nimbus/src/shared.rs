@@ -46,6 +46,7 @@ pub enum UiInput {
     },
     PointerGone,
     Touch {
+        id: u64,
         pos: egui::Pos2,
         phase: egui::TouchPhase,
     },

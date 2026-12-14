@@ -151,6 +151,12 @@ impl HardwareDecoder {
         format.set_str(MIME_KEY, AVC_MIME);
         format.set_i32(WIDTH_KEY, width_i32);
         format.set_i32(HEIGHT_KEY, height_i32);
+        format.set_i32("low-latency", 1);
+        format.set_i32("vdec-lowlatency", 1);
+        format.set_i32("operating-rate", 120);
+        format.set_i32("priority", 0);
+        format.set_i32("color-format", COLOR_FORMAT_SEMIPLANAR);
+        format.set_i32("frame-rate", 60);
         let codec = MediaCodec::from_decoder_type(AVC_MIME)
             .ok_or_else(|| MediaError::Init("MediaCodec has no H.264 decoder".into()))?;
         codec
@@ -181,14 +187,25 @@ impl HardwareDecoder {
         if self.keyframe_needed && !keyframe {
             return Ok(None);
         }
-        match self.drain(pts) {
-            Ok(frame) => {
-                self.queue(data, pts)?;
-                if keyframe {
+        match self.queue(data, pts) {
+            Ok(queued) => {
+                if queued && keyframe {
                     self.keyframe_needed = false;
                 }
-                self.consecutive_errors = 0;
-                Ok(frame)
+                let drained = self.drain(pts, queued);
+                if drained.is_err() {
+                    self.keyframe_needed = true;
+                }
+                match drained {
+                    Ok(frame) => {
+                        self.consecutive_errors = 0;
+                        Ok(frame)
+                    }
+                    Err(error) => {
+                        self.consecutive_errors += 1;
+                        Err(error)
+                    }
+                }
             }
             Err(error) => {
                 self.keyframe_needed = true;
@@ -198,7 +215,7 @@ impl HardwareDecoder {
         }
     }
 
-    fn queue(&mut self, data: &[u8], pts: i64) -> Result<(), MediaError> {
+    fn queue(&mut self, data: &[u8], pts: i64) -> Result<bool, MediaError> {
         let mut input = match self
             .codec
             .dequeue_input_buffer(Duration::from_millis(5))
@@ -207,7 +224,7 @@ impl HardwareDecoder {
             DequeuedInputBufferResult::Buffer(buffer) => buffer,
             DequeuedInputBufferResult::TryAgainLater => {
                 tracing::warn!("MediaCodec had no input buffer; dropping encoded frame");
-                return Ok(());
+                return Ok(false);
             }
         };
         let buffer = input.buffer_mut();
@@ -228,19 +245,26 @@ impl HardwareDecoder {
         let time = (pts.max(0) as u64).saturating_mul(1000) / 90;
         self.codec
             .queue_input_buffer(input, 0, data.len(), time, 0)
-            .map_err(|error| media_error("queue input", error))
+            .map_err(|error| media_error("queue input", error))?;
+        Ok(true)
     }
 
-    fn drain(&mut self, pts: i64) -> Result<Option<VideoFrame>, MediaError> {
+    fn drain(&mut self, pts: i64, wait: bool) -> Result<Option<VideoFrame>, MediaError> {
         let mut frame = None;
+        let mut timeout = if wait {
+            Duration::from_millis(8)
+        } else {
+            Duration::ZERO
+        };
         loop {
             match self
                 .codec
-                .dequeue_output_buffer(Duration::ZERO)
+                .dequeue_output_buffer(timeout)
                 .map_err(|error| media_error("dequeue output", error))?
             {
                 DequeuedOutputBufferInfoResult::Buffer(buffer) => {
                     let info = *buffer.info();
+                    timeout = Duration::ZERO;
                     if !self.format_known {
                         let layout = self.read_layout()?;
                         self.width = layout.width;

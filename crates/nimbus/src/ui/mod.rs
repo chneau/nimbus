@@ -47,9 +47,9 @@ fn convert(input: UiInput, modifiers: &mut Modifiers, ui_scale: f32) -> Option<E
             modifiers: *modifiers,
         },
         UiInput::PointerGone => Event::PointerGone,
-        UiInput::Touch { pos, phase } => Event::Touch {
+        UiInput::Touch { id, pos, phase } => Event::Touch {
             device_id: egui::TouchDeviceId(0),
-            id: egui::TouchId(0),
+            id: egui::TouchId(id),
             phase,
             pos: pos / ui_scale,
             force: None,
@@ -165,6 +165,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
     let mut reduce_motion = initial_reduce_motion;
     let start = Instant::now();
     let mut events: Vec<Event> = Vec::new();
+    let mut deferred: Vec<Event> = Vec::new();
     let mut modifiers = Modifiers::default();
     let mut navs: Vec<NavAction> = Vec::new();
     let mut next_repaint: Option<Instant> = Some(Instant::now());
@@ -213,12 +214,23 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
             default(timeout) => {},
         }
         msgs.extend(ui_rx.try_iter());
+        let had_msgs = !msgs.is_empty();
+        events.append(&mut deferred);
+        let mut press_seen = false;
 
         for m in msgs {
             match m {
                 UiMsg::Input(i) => {
                     if let Some(e) = convert(i, &mut modifiers, ui_scale) {
-                        events.push(e);
+                        let press = matches!(e, Event::PointerButton { pressed: true, .. });
+                        if press {
+                            press_seen = true;
+                        }
+                        if press_seen && !press && matches!(e, Event::PointerMoved(_)) {
+                            deferred.push(e);
+                        } else {
+                            events.push(e);
+                        }
                     }
                 }
                 UiMsg::OpenMenu => {
@@ -338,6 +350,38 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
             continue;
         }
 
+        let direct_video = !surface_lost
+            && screenshot.is_none()
+            && !had_msgs
+            && events.is_empty()
+            && deferred.is_empty()
+            && navs.is_empty()
+            && !app.settings.show_stats
+            && app.toast.is_none()
+            && app.stream.as_ref().is_some_and(|s| {
+                !s.menu_open
+                    && !s.settings_open
+                    && s.dialog.is_none()
+                    && s.first_frame
+                        .is_some_and(|t| t.elapsed() >= Duration::from_secs(5))
+            });
+        if direct_video {
+            if let Some(pic) = app.take_picture() {
+                renderer.set_sharpness(app.settings.sharpness);
+                renderer.set_upscaling(app.settings.upscaling);
+                renderer.upload(&pic.frame, app.settings.sharpness);
+                if let Some(info) = renderer.render_video_only(true) {
+                    app.on_presented(
+                        &pic,
+                        info.surface_wait_ms,
+                        info.submitted_at,
+                        info.presented_at,
+                    );
+                }
+            }
+            continue;
+        }
+
         if let Some(nav) = navs.first().copied() {
             navs.remove(0);
             if !app.on_nav(nav) {
@@ -419,7 +463,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
             .map(|v| v.repaint_delay)
             .unwrap_or(Duration::MAX);
         next_repaint = (delay < Duration::from_secs(3600)).then(|| Instant::now() + delay);
-        if focus_moved || navs_pending || keyboard_focus {
+        if focus_moved || navs_pending || keyboard_focus || !deferred.is_empty() {
             next_repaint = Some(Instant::now());
         }
 

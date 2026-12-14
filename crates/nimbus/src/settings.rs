@@ -299,7 +299,11 @@ impl Default for Settings {
             codec: CodecPreference::Main,
             max_bitrate_mbps: 0,
             present: PresentPref::LowLatency,
-            sharpness: 0.35,
+            sharpness: if cfg!(target_os = "android") {
+                0.0
+            } else {
+                0.35
+            },
             upscaling: Upscaling::Off,
             ui_scale: 1.0,
             reduce_motion: false,
@@ -315,8 +319,12 @@ impl Default for Settings {
             keybinds: Keybinds::default(),
             mouse_mode: MouseMode::RightStick,
             mouse_sensitivity: 1.0,
-            playout_ms: 50,
-            preset: Preset::Balanced,
+            playout_ms: if cfg!(target_os = "android") { 0 } else { 50 },
+            preset: if cfg!(target_os = "android") {
+                Preset::LowLatency
+            } else {
+                Preset::Balanced
+            },
             present_fps: 0,
             zero_copy: cfg!(target_os = "macos"),
             software_decode: false,
@@ -332,9 +340,9 @@ impl Settings {
         self.preset = preset;
         match preset {
             Preset::LowLatency => {
-                self.playout_ms = 30;
+                self.playout_ms = 0;
                 self.present = PresentPref::LowLatency;
-                self.sharpness = 0.25;
+                self.sharpness = 0.0;
             }
             Preset::Balanced => {
                 self.playout_ms = 50;

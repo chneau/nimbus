@@ -54,9 +54,13 @@ cargo install cargo-ndk --locked
 gradle -p packaging/android assembleDebug
 ```
 
-The APK uses software H.264 decode and physical controllers through Android
-`InputDevice`; touch drives the UI. It targets Android 8.0+ arm64. The release
-APK is debug-signed.
+For faster local iteration, `gradle -p packaging/android -PnimbusProfile=android-fast assembleDebug`
+(or `mise run android:fast`) skips LTO and parallelises codegen. Use the default
+release profile for performance measurements.
+
+The APK uses MediaCodec hardware H.264 decode with an OpenH264 fallback, and
+physical controllers through Android `InputDevice`; touch drives the UI. It
+targets Android 8.0+ arm64. The release APK is debug-signed.
 
 The macOS installer uses `/Applications` when writable, otherwise
 `~/Applications`. Windows installs under `%LOCALAPPDATA%\Nimbus` and creates a
@@ -68,8 +72,8 @@ Start Menu shortcut.
 |---|---|---|
 | Resolution / bitrate | 720p or 1080p (`windows` device profile) | **1440p at 30 Mbps, or 1080p high-bitrate by default** (`tizen` device profile, the trick Better xCloud uses) |
 | H.264 profile | Main preferred via `setCodecPreferences` | Main preferred too, plus an optional High-profile offer |
-| Jitter buffer | Chromium's adaptive playout delay buffer | **adaptive 40–150 ms reorder/playout buffer** (default 50 ms) paced from RTP timestamps; `NIMBUS_PLAYOUT_MS` tunes or disables it |
-| Decode | Chromium pipeline (VA-API often disabled on Linux, i.e. software decode on the Deck) | Mac: **VideoToolbox called directly**, decoded frames rendered straight from GPU memory (zero copy). Deck: FFmpeg's H.264 decoder with **VA-API**; DMA-BUF import into Vulkan when the driver exposes it, otherwise CPU transfer. Windows: Media Foundation **hardware decode** with bundled OpenH264 CPU fallback. One frame in → one frame out after playout ordering |
+| Jitter buffer | Chromium's adaptive playout delay buffer | **adaptive 40–150 ms reorder/playout buffer** (default 50 ms on desktop, 0 on Android) paced from RTP timestamps; `NIMBUS_PLAYOUT_MS` tunes or disables it, and the Low latency preset disables it |
+| Decode | Chromium pipeline (VA-API often disabled on Linux, i.e. software decode on the Deck) | Mac: **VideoToolbox called directly**, decoded frames rendered straight from GPU memory (zero copy). Deck: FFmpeg's H.264 decoder with **VA-API**; DMA-BUF import into Vulkan when the driver exposes it, otherwise CPU transfer. Windows: Media Foundation **hardware decode** with bundled OpenH264 CPU fallback. Android: **MediaCodec hardware decode** with OpenH264 fallback. One frame in → one frame out after playout ordering |
 | Presentation | `<video>` / canvas through the browser compositor | dedicated render thread, paced playout deadlines, "latest frame wins" mailbox, selectable mailbox / FIFO(1) / immediate presentation |
 | Controller input | `navigator.getGamepads()` polled every 16 ms | **event driven**: a dedicated thread blocks on the controller (IOKit HID on Mac, evdev on the Deck) and every change/release is flushed immediately (+16 ms heartbeat); F1 reports app-event→packet latency plus coalesced/dropped counters |
 | Packet loss | frozen until a keyframe arrives | same freeze-until-keyframe behaviour (PLI + control message), but resumes after 700 ms if the encoder uses intra refresh instead |
@@ -101,8 +105,8 @@ Runtime work, grouped by where it removes latency or jitter:
 
 **Decode and GPU**
 * Hardware H.264 decode where available: VideoToolbox (Mac), VA-API
-  (Steam Deck / Linux), Media Foundation (Windows), with OpenH264 / FFmpeg
-  software fallbacks, including Android.
+  (Steam Deck / Linux), Media Foundation (Windows), MediaCodec (Android),
+  with OpenH264 / FFmpeg software fallbacks.
 * Zero-copy paths: VideoToolbox → Metal on Mac; VA-API NV12 DMA-BUF → Vulkan
   on Linux via one multi-plane image, per-plane DRM layouts, explicit
   producer/consumer sync-file fences, pooled texture reuse and leases held

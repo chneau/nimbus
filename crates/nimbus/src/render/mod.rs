@@ -205,7 +205,7 @@ fn pick_present_mode(pref: PresentPref, available: &[wgpu::PresentMode]) -> wgpu
         PresentPref::LowLatency if cfg!(target_os = "windows") => {
             &[P::Mailbox, P::FifoRelaxed, P::Immediate, P::Fifo]
         }
-        PresentPref::LowLatency => &[P::Mailbox, P::Fifo],
+        PresentPref::LowLatency => &[P::Mailbox, P::FifoRelaxed, P::Fifo],
         PresentPref::VSync => &[P::Fifo],
         PresentPref::Immediate => &[P::Immediate, P::Mailbox, P::Fifo],
     };
@@ -340,7 +340,12 @@ impl Renderer {
             height: height.max(1),
             present_mode,
             desired_maximum_frame_latency: frame_latency(present),
-            alpha_mode: caps.alpha_modes[0],
+            alpha_mode: caps
+                .alpha_modes
+                .iter()
+                .copied()
+                .find(|m| *m == wgpu::CompositeAlphaMode::Opaque)
+                .unwrap_or(caps.alpha_modes[0]),
             view_formats: vec![],
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
@@ -1348,21 +1353,23 @@ impl Renderer {
                     .update_texture(&self.device, &self.queue, id, delta);
             }
         }
-        let result = self.render_inner(draw_video, egui_ctx, output, pixels_per_point);
+        let result = self.render_inner(draw_video, Some((egui_ctx, output, pixels_per_point)));
         for id in textures.free.drain() {
             self.egui.free_texture(&id);
         }
         result
     }
 
+    pub fn render_video_only(&mut self, draw_video: bool) -> Option<FrameInfo> {
+        self.render_inner(draw_video, None)
+    }
+
     fn render_inner(
         &mut self,
         draw_video: bool,
-        egui_ctx: &egui::Context,
-        output: egui::FullOutput,
-        pixels_per_point: f32,
+        egui: Option<(&egui::Context, egui::FullOutput, f32)>,
     ) -> Option<FrameInfo> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let _ = self.device.poll(wgpu::PollType::Poll);
         let surface_start = Instant::now();
         let frame = match self.surface.get_current_texture() {
@@ -1439,23 +1446,25 @@ impl Renderer {
             self.write_fsr_params(plan.src, plan.dst, self.video_params.sharpness);
         }
 
-        let primitives = egui_ctx.tessellate(output.shapes, pixels_per_point);
-        let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [self.config.width, self.config.height],
-            pixels_per_point,
-        };
+        let egui_frame = egui.map(|(context, output, pixels_per_point)| {
+            let primitives = context.tessellate(output.shapes, pixels_per_point);
+            let screen = egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [self.config.width, self.config.height],
+                pixels_per_point,
+            };
+            (primitives, screen)
+        });
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        let extra = self.egui.update_buffers(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            &primitives,
-            &screen,
-        );
+        let extra = if let Some((primitives, screen)) = &egui_frame {
+            self.egui
+                .update_buffers(&self.device, &self.queue, &mut encoder, primitives, screen)
+        } else {
+            Vec::new()
+        };
 
         if let Some(plan) = fsr_plan {
             let Some(f) = &self.fsr else {
@@ -1541,7 +1550,9 @@ impl Renderer {
                 pass.set_viewport(0.0, 0.0, sw, sh, 0.0, 1.0);
             }
 
-            self.egui.render(&mut pass, &primitives, &screen);
+            if let Some((primitives, screen)) = &egui_frame {
+                self.egui.render(&mut pass, primitives, screen);
+            }
         }
 
         let shot = self

@@ -457,7 +457,9 @@ fn consoles(app: &mut App, ui: &mut Ui) {
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
-            ui.scroll_with_delta(scroll);
+            if scroll != egui::Vec2::ZERO {
+                ui.scroll_with_delta(scroll);
+            }
             match &app.consoles {
                 Load::NotLoaded | Load::Loading => {
                     ui.horizontal(|ui| {
@@ -736,7 +738,9 @@ fn cloud(app: &mut App, ui: &mut Ui) {
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
-            ui.scroll_with_delta(scroll);
+            if scroll != egui::Vec2::ZERO {
+                ui.scroll_with_delta(scroll);
+            }
             if !recent.is_empty() {
                 ui.label(RichText::new("Jump back in").size(19.0).strong());
                 ui.add_space(4.0);
@@ -1660,7 +1664,9 @@ fn keys(app: &mut App, ui: &mut Ui) {
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
-            ui.scroll_with_delta(scroll);
+            if scroll != egui::Vec2::ZERO {
+                ui.scroll_with_delta(scroll);
+            }
             ui.label(
                 RichText::new(
                     "Keyboard bindings apply when Keyboard & mouse is enabled and Keyboard mode is Gamepad mapping. Select Change, then press a key; Esc cancels.",
@@ -1774,7 +1780,9 @@ fn settings(app: &mut App, ui: &mut Ui) {
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
-            ui.scroll_with_delta(scroll);
+            if scroll != egui::Vec2::ZERO {
+                ui.scroll_with_delta(scroll);
+            }
             if ui.available_width() >= 1400.0 {
                 ui.columns(3, |cols| {
                     state.interface(&mut cols[0]);
@@ -1885,7 +1893,9 @@ fn doctor(app: &mut App, ui: &mut Ui) {
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .show(ui, |ui| {
-            ui.scroll_with_delta(scroll);
+            if scroll != egui::Vec2::ZERO {
+                ui.scroll_with_delta(scroll);
+            }
             ui.horizontal(|ui| {
                 section_title(ui, "Doctor");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
