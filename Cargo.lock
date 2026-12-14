@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "nimbus"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "anyhow",
  "ash",
@@ -2207,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "nimbus-media"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "ffmpeg-sys-next",
  "libc",
@@ -5090,7 +5090,7 @@ dependencies = [
 
 [[package]]
 name = "xcloud"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "chrono",
  "crossbeam-channel",
