@@ -1956,94 +1956,96 @@ fn doctor(app: &mut App, ui: &mut Ui) {
             }
             if let Some(report) = report {
                 ui.add_space(14.0);
-                section_title(ui, "SteamOS");
-                if report.os.steamos {
-                    let version = report.os.version.as_deref().unwrap_or("unknown");
-                    let build = report.os.build.as_deref().unwrap_or("unknown");
-                    let branch = report.os.branch.as_deref().unwrap_or("unknown");
-                    let staged = report.os.update_status.as_deref() == Some("successful");
-                    ui.label(format!("Version {version} · build {build} · {branch} channel"));
-                    if staged {
-                        ui.label(RichText::new("An update is staged and waiting for a reboot.").color(ACCENT_BRIGHT));
-                        let button = ui.add_enabled(
-                            busy_action.is_none(),
-                            egui::Button::new("Reboot to activate update").min_size(vec2(280.0, 38.0)),
-                        );
-                        focus_scroll(ui, &button);
-                        if button.clicked() {
-                            action = Some(DoctorAction::Reboot);
-                        }
-                        ui.label(RichText::new("Save your game before rebooting.").color(TEXT_DIM));
-                    } else if branch == "preview" {
-                        let button = ui.add_enabled(
-                            busy_action.is_none(),
-                            egui::Button::new("Install latest preview").min_size(vec2(260.0, 38.0)),
-                        );
-                        focus_scroll(ui, &button);
-                        if button.clicked() {
-                            action = Some(DoctorAction::Preview);
-                        }
-                        ui.label(
-                            RichText::new(
-                                "Downloads the current preview and stages it for the next reboot. Large download.",
-                            )
-                            .color(TEXT_DIM),
-                        );
-                    } else {
-                        let button = ui.add_enabled(
-                            busy_action.is_none(),
-                            egui::Button::new("Switch to Preview and update")
-                                .min_size(vec2(300.0, 38.0)),
-                        );
-                        focus_scroll(ui, &button);
-                        if button.clicked() {
-                            action = Some(DoctorAction::Preview);
-                        }
-                        ui.label(
-                            RichText::new(
-                                "Preview carries newer GPU/VCN firmware. This downloads the update and asks for a reboot.",
-                            )
-                            .color(TEXT_DIM),
-                        );
-                    }
-                } else {
-                    ui.label(RichText::new("SteamOS-only actions are unavailable on this platform.").color(TEXT_DIM));
-                }
-                ui.add_space(14.0);
-                section_title(ui, "Wi-Fi background scans");
-                if let Some(error) = &report.wifi.error {
-                    ui.label(RichText::new(error).color(TEXT_DIM));
-                } else if let (Some(device), Some(bssid)) = (&report.wifi.device, &report.wifi.bssid) {
-                    let pinned = report.wifi.pinned.as_deref();
-                    let is_current = pinned.is_some_and(|p| p.eq_ignore_ascii_case(bssid));
-                    ui.label(format!("Wi-Fi interface {device} · access point {bssid}"));
-                    if is_current {
-                        ui.label(RichText::new("Pinned to this access point. Background roaming scans are suppressed.").color(ACCENT_BRIGHT));
-                        let button = ui.add_enabled(
-                            busy_action.is_none(),
-                            egui::Button::new("Unpin Wi-Fi BSSID").min_size(vec2(240.0, 38.0)),
-                        );
-                        focus_scroll(ui, &button);
-                        if button.clicked() {
-                            action = Some(DoctorAction::UnpinWifi);
-                        }
-                    } else {
-                        let warning = if pinned.is_some() {
-                            "Pinned to another access point. Re-pin to the current one."
+                if cfg!(target_os = "linux") {
+                    section_title(ui, "SteamOS");
+                    if report.os.steamos {
+                        let version = report.os.version.as_deref().unwrap_or("unknown");
+                        let build = report.os.build.as_deref().unwrap_or("unknown");
+                        let branch = report.os.branch.as_deref().unwrap_or("unknown");
+                        let staged = report.os.update_status.as_deref() == Some("successful");
+                        ui.label(format!("Version {version} · build {build} · {branch} channel"));
+                        if staged {
+                            ui.label(RichText::new("An update is staged and waiting for a reboot.").color(ACCENT_BRIGHT));
+                            let button = ui.add_enabled(
+                                busy_action.is_none(),
+                                egui::Button::new("Reboot to activate update").min_size(vec2(280.0, 38.0)),
+                            );
+                            focus_scroll(ui, &button);
+                            if button.clicked() {
+                                action = Some(DoctorAction::Reboot);
+                            }
+                            ui.label(RichText::new("Save your game before rebooting.").color(TEXT_DIM));
+                        } else if branch == "preview" {
+                            let button = ui.add_enabled(
+                                busy_action.is_none(),
+                                egui::Button::new("Install latest preview").min_size(vec2(260.0, 38.0)),
+                            );
+                            focus_scroll(ui, &button);
+                            if button.clicked() {
+                                action = Some(DoctorAction::Preview);
+                            }
+                            ui.label(
+                                RichText::new(
+                                    "Downloads the current preview and stages it for the next reboot. Large download.",
+                                )
+                                .color(TEXT_DIM),
+                            );
                         } else {
-                            "Not pinned. Background roaming scans can freeze low-latency streams for 1–3 seconds."
-                        };
-                        ui.label(RichText::new(warning).color(Color32::from_rgb(240, 190, 60)));
-                        let button = ui.add_enabled(
-                            busy_action.is_none(),
-                            egui::Button::new("Pin Wi-Fi BSSID").min_size(vec2(240.0, 38.0)),
-                        );
-                        focus_scroll(ui, &button);
-                        if button.clicked() {
-                            action = Some(DoctorAction::PinWifi);
+                            let button = ui.add_enabled(
+                                busy_action.is_none(),
+                                egui::Button::new("Switch to Preview and update")
+                                    .min_size(vec2(300.0, 38.0)),
+                            );
+                            focus_scroll(ui, &button);
+                            if button.clicked() {
+                                action = Some(DoctorAction::Preview);
+                            }
+                            ui.label(
+                                RichText::new(
+                                    "Preview carries newer GPU/VCN firmware. This downloads the update and asks for a reboot.",
+                                )
+                                .color(TEXT_DIM),
+                            );
                         }
+                    } else {
+                        ui.label(RichText::new("SteamOS-only actions are unavailable on this platform.").color(TEXT_DIM));
                     }
-                    ui.label(RichText::new("System changes use pkexec and may ask for authorization.").color(TEXT_DIM));
+                    ui.add_space(14.0);
+                    section_title(ui, "Wi-Fi background scans");
+                    if let Some(error) = &report.wifi.error {
+                        ui.label(RichText::new(error).color(TEXT_DIM));
+                    } else if let (Some(device), Some(bssid)) = (&report.wifi.device, &report.wifi.bssid) {
+                        let pinned = report.wifi.pinned.as_deref();
+                        let is_current = pinned.is_some_and(|p| p.eq_ignore_ascii_case(bssid));
+                        ui.label(format!("Wi-Fi interface {device} · access point {bssid}"));
+                        if is_current {
+                            ui.label(RichText::new("Pinned to this access point. Background roaming scans are suppressed.").color(ACCENT_BRIGHT));
+                            let button = ui.add_enabled(
+                                busy_action.is_none(),
+                                egui::Button::new("Unpin Wi-Fi BSSID").min_size(vec2(240.0, 38.0)),
+                            );
+                            focus_scroll(ui, &button);
+                            if button.clicked() {
+                                action = Some(DoctorAction::UnpinWifi);
+                            }
+                        } else {
+                            let warning = if pinned.is_some() {
+                                "Pinned to another access point. Re-pin to the current one."
+                            } else {
+                                "Not pinned. Background roaming scans can freeze low-latency streams for 1–3 seconds."
+                            };
+                            ui.label(RichText::new(warning).color(Color32::from_rgb(240, 190, 60)));
+                            let button = ui.add_enabled(
+                                busy_action.is_none(),
+                                egui::Button::new("Pin Wi-Fi BSSID").min_size(vec2(240.0, 38.0)),
+                            );
+                            focus_scroll(ui, &button);
+                            if button.clicked() {
+                                action = Some(DoctorAction::PinWifi);
+                            }
+                        }
+                        ui.label(RichText::new("System changes use pkexec and may ask for authorization.").color(TEXT_DIM));
+                    }
                 }
                 ui.add_space(14.0);
                 section_title(ui, "Nimbus");
