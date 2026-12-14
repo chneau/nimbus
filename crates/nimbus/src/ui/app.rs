@@ -1921,6 +1921,10 @@ impl App {
                             video_queue_stalls = s.net.video_queue_stalls,
                             video_queue_keyframe_requests = s.net.video_queue_keyframe_requests,
                             keyframe_requests = s.net.keyframe_requests,
+                            audio_kbps = format!("{:.0}", s.net.audio_kbps),
+                            audio_packets = s.audio_stats.decoded_packets,
+                            audio_underruns = s.audio_stats.underruns,
+                            audio_queue_ms = format!("{:.1}", s.audio_stats.queue_ms),
                             rtt_ms = s.net.rtt_ms.map(|v| format!("{v:.1}")),
                             candidate = s.net.candidate.as_deref(),
                             "stream stats"
