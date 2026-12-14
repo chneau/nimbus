@@ -391,6 +391,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                     );
                 }
             }
+            next_repaint = None;
             continue;
         }
 
