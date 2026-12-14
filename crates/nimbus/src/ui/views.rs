@@ -1155,10 +1155,6 @@ impl SettingsUi {
                 self.settings.apply_preset(preset);
                 self.changed = true;
             }
-            if focus_button(ui, "Apply preset").clicked() {
-                self.settings.apply_preset(self.settings.preset);
-                self.changed = true;
-            }
             let presents: Vec<(PresentPref, &str)> =
                 PresentPref::ALL.iter().map(|p| (*p, p.label())).collect();
             self.changed |= choice(ui, "Presentation", &mut self.settings.present, &presents);
