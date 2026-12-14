@@ -344,15 +344,6 @@ impl PlayoutBuffer {
     }
 
     fn push(&mut self, frame: EncodedVideoFrame, now: Instant, loss: bool) {
-        if !self.enabled {
-            self.queue.push_back(QueuedVideo { frame, due: now });
-            while self.queue.len() > PLAYOUT_MAX_FRAMES {
-                self.queue.pop_front();
-                self.keyframe_needed = true;
-            }
-            return;
-        }
-
         let gap = self
             .last_arrival
             .map(|t| now.duration_since(t))
@@ -373,6 +364,16 @@ impl PlayoutBuffer {
             } else {
                 self.arrival_gap_suppressed = self.arrival_gap_suppressed.saturating_add(1);
             }
+        }
+        if !self.enabled {
+            self.last_ts = Some(frame.rtp_timestamp);
+            self.last_arrival = Some(now);
+            self.queue.push_back(QueuedVideo { frame, due: now });
+            while self.queue.len() > PLAYOUT_MAX_FRAMES {
+                self.queue.pop_front();
+                self.keyframe_needed = true;
+            }
+            return;
         }
         if let (Some(delta), Some(_)) = (rtp_delta, self.last_arrival)
             && delta > 0
