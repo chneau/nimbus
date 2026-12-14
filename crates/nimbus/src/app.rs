@@ -576,7 +576,7 @@ impl ApplicationHandler<AppEvent> for Shell {
         let (ack, acknowledged) = std::sync::mpsc::channel();
         self.ui(UiMsg::SurfaceLost { ack });
         if acknowledged
-            .recv_timeout(std::time::Duration::from_millis(500))
+            .recv_timeout(std::time::Duration::from_millis(1500))
             .is_err()
         {
             tracing::warn!("UI thread did not acknowledge surface loss");

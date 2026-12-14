@@ -324,7 +324,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                 timeout_hint(&mut next_repaint, *at);
             }
         }
-        if app.settings.present != present_pref {
+        if !surface_lost && app.settings.present != present_pref {
             present_pref = app.settings.present;
             renderer.set_present(present_pref);
             app.renderer_info = format!(
