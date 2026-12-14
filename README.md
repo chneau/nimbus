@@ -72,7 +72,7 @@ Start Menu shortcut.
 |---|---|---|
 | Resolution / bitrate | 720p or 1080p (`windows` device profile) | **1440p at 30 Mbps, or 1080p high-bitrate by default** (`tizen` device profile, the trick Better xCloud uses) |
 | H.264 profile | Main preferred via `setCodecPreferences` | Main preferred too, plus an optional High-profile offer |
-| Jitter buffer | Chromium's adaptive playout delay buffer | **adaptive 40–150 ms reorder/playout buffer** (default 50 ms on desktop, 0 on Android) paced from RTP timestamps; `NIMBUS_PLAYOUT_MS` tunes or disables it, and the Low latency preset disables it |
+| Jitter buffer | Chromium's adaptive playout delay buffer | **adaptive playout buffer** that grows from the configured target to 150 ms under jitter and decays back (default 50 ms on desktop, 0 on Android), paced from RTP timestamps; `NIMBUS_PLAYOUT_MS` tunes or disables it, and the Low latency preset disables it |
 | Decode | Chromium pipeline (VA-API often disabled on Linux, i.e. software decode on the Deck) | Mac: **VideoToolbox called directly**, decoded frames rendered straight from GPU memory (zero copy). Deck: FFmpeg's H.264 decoder with **VA-API**; DMA-BUF import into Vulkan when the driver exposes it, otherwise CPU transfer. Windows: Media Foundation **hardware decode** with bundled OpenH264 CPU fallback. Android: **MediaCodec hardware decode** with OpenH264 fallback. One frame in → one frame out after playout ordering |
 | Presentation | `<video>` / canvas through the browser compositor | dedicated render thread, paced playout deadlines, "latest frame wins" mailbox, selectable mailbox / FIFO(1) / immediate presentation |
 | Controller input | `navigator.getGamepads()` polled every 16 ms | **event driven**: a dedicated thread blocks on the controller (IOKit HID on Mac, evdev on the Deck) and every change/release is flushed immediately (+16 ms heartbeat); F1 reports app-event→packet latency plus coalesced/dropped counters |
@@ -94,9 +94,11 @@ Runtime work, grouped by where it removes latency or jitter:
 **Transport and presentation**
 * Sans-IO `str0m` WebRTC on a dedicated network thread, woken by `mio::Waker`;
   no 60 Hz networking loop and no browser/Electron layer.
-* Adaptive 40–150 ms reorder/playout buffer (default 50 ms) keyed by RTP
-  timestamps. Loss still uses NACK/RTX/PLI; retransmits can fill gaps before a
-  frame is released. `NIMBUS_PLAYOUT_MS` and Settings can tune or disable it.
+* Adaptive reorder/playout buffer (default 50 ms on desktop, 0 on Android)
+  keyed by RTP timestamps: it grows from the configured target to 150 ms under
+  jitter and decays back. Loss still uses NACK/RTX/PLI; retransmits can fill
+  gaps before a frame is released. `NIMBUS_PLAYOUT_MS` and Settings can tune or
+  disable it.
 * Presentation is paced from the RTP cadence, not from decode completion:
   latest-frame mailbox, last-frame-on-stall, forced presentation FPS, and
   selectable Mailbox / FIFO(1) / Immediate present modes.
@@ -172,7 +174,8 @@ stream still reported normal RTT, decode time and no packet loss.
 * Up to **4 controllers** for local co-op, hot-plugged at any time. Each
   controller gets a stable player slot (P1-P4), registers on the stream's
   control channel, and sends its own input state; rumble is routed back to the
-  matching player. macOS and Android have no rumble backend.
+  matching player. Android controllers are polled from `InputDevice` at 125 Hz
+  and share player slot 1; Android has no rumble backend.
 * Per-console and per-title stream profiles: save resolution, bitrate,
   presentation, forced FPS, audio and playout settings for the current target
   from the in-stream menu; they apply automatically on the next stream.
@@ -313,7 +316,7 @@ Debug environment variables:
 | `NIMBUS_HOME=<dir>` | config/cache directory (default: platform config dir) |
 | `NIMBUS_TAB=cloud\|settings\|doctor` | start on another tab |
 | `NIMBUS_MOCK_BURST=<n>` | send mock video in bursts of n frames (default 1) |
-| `NIMBUS_PLAYOUT_MS=<ms>` | target playout buffer, 0 disables it (default 50) |
+| `NIMBUS_PLAYOUT_MS=<ms>` | target playout buffer, 0 disables it (default 50 on desktop, 0 on Android) |
 | `RUST_LOG=info,nimbus=debug,xcloud=debug` | verbose stream, keyframe and protocol logging |
 
 Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and session IDs. A rotating log is written to the platform config directory under `logs/nimbus.log`; Settings → Export diagnostics writes the settings, renderer, controllers and recent log to a text bundle in `diagnostics/`. Panics are written to `logs/panic-<timestamp>.log` with the message and backtrace.
@@ -327,8 +330,8 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 | Resolution | 720p, 1080p or 1440p, plus a **High bitrate** toggle for 720p/1080p (`tizen` versus `android`/`windows` profiles). 1440p always uses the 30 Mbps profile and requires a 1440p/4K console display mode |
 | H.264 profile | Main (default), High (experimental, falls back if the server doesn't offer it), Baseline |
 | Max bitrate | `b=AS` cap for slow connections; Unlimited by default (1440p uses a 30 Mbps cap unless overridden) |
-| Preset | Low latency (30 ms, mailbox, sharpening 0.25), Balanced (50 ms, mailbox, 0.35), Smooth (80 ms, V-Sync, 0.45) |
-| Playout buffer | Off / 30 / 50 / 80 / 120 / 150 ms; `NIMBUS_PLAYOUT_MS` overrides it at stream start |
+| Preset | Low latency (playout off, mailbox, sharpening 0), Balanced (50 ms, mailbox, 0.35), Smooth (80 ms, V-Sync, 0.45) |
+| Playout buffer | 0–150 ms in 5 ms steps; 0 disables it. `NIMBUS_PLAYOUT_MS` overrides it at stream start |
 | Presentation | Low latency (mailbox when available, else V-Sync with one frame in flight), V-Sync (two frames, smoothest), Immediate (lowest latency, may tear) |
 | Forced presentation FPS | Off (auto) / 24 / 30 / 40 / 60; decode continues, presentation is paced to the target |
 | Upscaling | Off, or FSR1-style EASU + RCAS when the stream is smaller than the display; applies live |
@@ -345,7 +348,7 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 | Keyboard mode | Gamepad mapping (WASD/keys act as controller) or Native keyboard |
 | Mouse mode | Right stick (speed-shaped camera movement) or Native mouse reports |
 | Mouse sensitivity | scales right-stick deflection or native mouse movement |
-| Audio buffer | 20/40/60/100 ms jitter target, applies next stream; output callback requests 5 ms, 48 kHz Opus with resampling when the device differs |
+| Audio buffer | 10–200 ms in 5 ms steps (default 40), applies next stream; the output callback re-primes to the target after a starvation, 48 kHz Opus with resampling when the device differs |
 
 The stats overlay distinguishes presented, stream and target fps. It also
 reports queue, decode, render (with surface wait) and present wait, plus
@@ -406,16 +409,16 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   request may need to be approved from Desktop Mode or after entering the
   administrator password.
 * Settings → About & updates shows the build tag and commit. Manual checks read the latest `vMAJOR.MINOR.PATCH` GitHub release, verify `SHA256SUMS`, and only replace the current install after explicit confirmation; the running stream is never restarted. Linux/Steam Deck replaces `~/Applications/nimbus`; Windows replaces the running `nimbus.exe`. Arriving builds take effect at the next launch. Release notes open in the browser.
-* Not implemented yet: voice chat (microphone), touch controls, native
-  mouse & keyboard input for xCloud titles, multiple accounts, HDR, adaptive
-  live bitrate/resolution changes, and native gyro/touchpad remapping.
+* Not implemented yet: voice chat (microphone), an on-screen touch gamepad,
+  multiple accounts, HDR, adaptive live bitrate/resolution changes, and native
+  gyro/touchpad remapping.
   Adaptive bitrate would require WebRTC renegotiation because xCloud has no
   live bitrate command; HDR is not advertised in the SDP/device capabilities.
   Gyro and touchpads are exposed through Steam Input, not gilrs.
-* Rumble is unavailable on macOS and Android because those backends do not
-  expose force feedback. Controllers are read through IOKit HID (Mac) / evdev
-  (Deck) with the SDL GameControllerDB mappings (Xbox, DualShock 4, DualSense,
-  Switch Pro, …).
+* Rumble is unavailable on Android. On macOS it uses gilrs force feedback when
+  the controller exposes it. Controllers are read through IOKit HID (Mac) /
+  evdev (Deck) / Android `InputDevice` with the SDL GameControllerDB mappings
+  (Xbox, DualShock 4, DualSense, Switch Pro, …).
 * The Settings screen shows an active `NIMBUS_PLAYOUT_MS` override. Advanced
   options are grouped separately; zero-copy and start-fullscreen are next-stream
   / next-launch settings, while playout, presentation, forced FPS, upscaling
