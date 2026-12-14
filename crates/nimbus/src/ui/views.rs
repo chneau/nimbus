@@ -1719,12 +1719,22 @@ fn keys(app: &mut App, ui: &mut Ui) {
             if scroll != egui::Vec2::ZERO {
                 ui.scroll_with_delta(scroll);
             }
-            ui.label(
-                RichText::new(
-                    "Keyboard bindings apply when Keyboard & mouse is enabled and Keyboard mode is Gamepad mapping. Select Change, then press a key; Esc cancels.",
-                )
-                .color(TEXT_DIM),
-            );
+            settings_card(ui, "Connected controllers", |ui| {
+                if app.gamepads.is_empty() {
+                    ui.label(
+                        RichText::new(if cfg!(target_os = "android") {
+                            "None detected. Pair a pad in Android Bluetooth settings; it appears here within a second."
+                        } else {
+                            "None detected. Connect a pad and it appears here immediately."
+                        })
+                        .color(TEXT_DIM),
+                    );
+                } else {
+                    for (_, name) in &app.gamepads {
+                        ui.label(RichText::new(name).size(17.0));
+                    }
+                }
+            });
             let binds = app.settings.keybinds.clone();
             let mut texture = app.controller_tex.take();
             settings_card(ui, "Controller", |ui| {
@@ -1732,6 +1742,12 @@ fn keys(app: &mut App, ui: &mut Ui) {
             });
             app.controller_tex = texture;
             settings_card(ui, "Keyboard bindings", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Bindings apply when Keyboard & mouse is enabled and Keyboard mode is Gamepad mapping. Select Change, then press a key; Esc cancels.",
+                    )
+                    .color(TEXT_DIM),
+                );
                 for action in KeyAction::ALL {
                     let capture_here = app.key_capture == Some(action);
                     let response = ui.horizontal(|ui| {
