@@ -342,6 +342,49 @@ fn login(app: &mut App, ui: &mut Ui) {
     }
 }
 
+fn brand(ui: &mut Ui) {
+    ui.label(
+        RichText::new("NIMBUS")
+            .size(26.0)
+            .strong()
+            .color(ACCENT_BRIGHT),
+    );
+}
+
+fn tab_button(app: &mut App, ui: &mut Ui, tab: Tab, width: f32) {
+    let r = ui.add_sized(
+        vec2(width, 40.0),
+        egui::Button::new(RichText::new(tab.label()).size(18.0))
+            .selected(app.tab == tab)
+            .corner_radius(20.0),
+    );
+    if r.clicked() {
+        app.tab = tab;
+        app.scroll_to_top = true;
+    }
+}
+
+fn session_info(app: &App, ui: &mut Ui) {
+    if let Some(tag) = &app.gamertag {
+        let r = ui.add(egui::Label::new(RichText::new(tag).size(18.0).strong()).truncate());
+        r.on_hover_text(tag);
+    }
+    let pads = app.gamepads.len();
+    let label = if pads == 0 {
+        "No controller".to_owned()
+    } else {
+        format!("{pads} controller{}", if pads > 1 { "s" } else { "" })
+    };
+    ui.label(RichText::new(label).color(TEXT_DIM))
+        .on_hover_text(
+            app.gamepads
+                .iter()
+                .map(|(_, n)| n.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+}
+
 fn home(app: &mut App, ui: &mut Ui) {
     egui::Panel::top("top")
         .frame(
@@ -350,50 +393,35 @@ fn home(app: &mut App, ui: &mut Ui) {
                 .fill(BG_SHELL),
         )
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("NIMBUS")
-                        .size(26.0)
-                        .strong()
-                        .color(ACCENT_BRIGHT),
-                );
-                ui.add_space(24.0);
-                for tab in Tab::ALL {
-                    let selected = app.tab == tab;
-                    let r = ui.add(
-                        egui::Button::new(RichText::new(tab.label()).size(18.0))
-                            .selected(selected)
-                            .min_size(vec2(150.0, 40.0))
-                            .corner_radius(20.0),
-                    );
-                    if r.clicked() {
-                        app.tab = tab;
-                        app.scroll_to_top = true;
-                    }
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some(tag) = &app.gamertag {
-                        let r = ui.add(
-                            egui::Label::new(RichText::new(tag).size(18.0).strong()).truncate(),
-                        );
-                        r.on_hover_text(tag);
-                    }
-                    let pads = app.gamepads.len();
-                    let label = if pads == 0 {
-                        "No controller".to_owned()
-                    } else {
-                        format!("{pads} controller{}", if pads > 1 { "s" } else { "" })
-                    };
-                    ui.label(RichText::new(label).color(TEXT_DIM))
-                        .on_hover_text(
-                            app.gamepads
-                                .iter()
-                                .map(|(_, n)| n.as_str())
-                                .collect::<Vec<_>>()
-                                .join("\n"),
-                        );
+            let narrow = ui.available_width() < 950.0;
+            if narrow {
+                ui.horizontal(|ui| {
+                    brand(ui);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        session_info(app, ui);
+                    });
                 });
-            });
+                ui.add_space(6.0);
+                let width = ((ui.available_width() - 4.0 * ui.spacing().item_spacing.x)
+                    / Tab::ALL.len() as f32)
+                    .max(96.0);
+                ui.horizontal(|ui| {
+                    for tab in Tab::ALL {
+                        tab_button(app, ui, tab, width);
+                    }
+                });
+            } else {
+                ui.horizontal(|ui| {
+                    brand(ui);
+                    ui.add_space(24.0);
+                    for tab in Tab::ALL {
+                        tab_button(app, ui, tab, 150.0);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        session_info(app, ui);
+                    });
+                });
+            }
         });
     egui::Panel::bottom("hints")
         .frame(
