@@ -573,6 +573,9 @@ impl ApplicationHandler<AppEvent> for Shell {
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.release_mouse();
+        self.shared
+            .suspend_pending
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         let (ack, acknowledged) = std::sync::mpsc::channel();
         self.ui(UiMsg::SurfaceLost { ack });
         if acknowledged

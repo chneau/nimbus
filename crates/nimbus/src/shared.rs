@@ -107,6 +107,7 @@ impl MainTx {
 pub struct Shared {
     pub stream: Mutex<Option<StreamHandle>>,
     pub menu_open: AtomicBool,
+    pub suspend_pending: AtomicBool,
     deadzone_bits: AtomicU32,
     present_fps: AtomicU32,
     keyboard_mouse: AtomicBool,
@@ -121,6 +122,7 @@ impl Shared {
         Self {
             stream: Mutex::new(None),
             menu_open: AtomicBool::new(false),
+            suspend_pending: AtomicBool::new(false),
             deadzone_bits: AtomicU32::new(deadzone.to_bits()),
             present_fps: AtomicU32::new(0),
             keyboard_mouse: AtomicBool::new(false),

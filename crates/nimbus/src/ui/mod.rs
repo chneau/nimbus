@@ -255,6 +255,9 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                     renderer.replace_surface(surface, width, height);
                     scale = s.max(0.5);
                     surface_lost = false;
+                    app.shared
+                        .suspend_pending
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
                     woke = true;
                 }
                 UiMsg::Resize {
@@ -324,7 +327,11 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                 timeout_hint(&mut next_repaint, *at);
             }
         }
-        if !surface_lost && app.settings.present != present_pref {
+        let suspend_pending = app
+            .shared
+            .suspend_pending
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if !surface_lost && !suspend_pending && app.settings.present != present_pref {
             present_pref = app.settings.present;
             renderer.set_present(present_pref);
             app.renderer_info = format!(
@@ -355,6 +362,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         }
 
         let direct_video = !surface_lost
+            && !suspend_pending
             && screenshot.is_none()
             && !had_msgs
             && events.is_empty()
@@ -486,7 +494,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         let draw_video = app.is_streaming();
         let mut render_ms = 0.0;
         let mut surface_wait_ms = 0.0;
-        if !surface_lost {
+        if !surface_lost && !suspend_pending {
             let render_start = Instant::now();
             let render_info = renderer.render(draw_video, &ctx, output, ppp);
             render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
