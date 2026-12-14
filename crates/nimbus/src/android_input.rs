@@ -146,7 +146,9 @@ fn read_devices(
             .call_method(&device, jni_str!("getSources"), jni_sig!("()I"), &[])?
             .i()
             .unwrap_or(0);
-        if sources & (SOURCE_GAMEPAD | SOURCE_JOYSTICK) == 0 {
+        let gamepad = sources & SOURCE_GAMEPAD == SOURCE_GAMEPAD;
+        let joystick = sources & SOURCE_JOYSTICK == SOURCE_JOYSTICK;
+        if !gamepad && !joystick {
             continue;
         }
         let name = device_name(env, &device).unwrap_or_else(|| "Android controller".into());
