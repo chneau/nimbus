@@ -444,6 +444,7 @@ struct Driver {
     pending_mouse: Vec<MouseEvent>,
 
     last_keyframe_request: Option<Instant>,
+    keyframe_backoff: u32,
 
     stats: NetworkStats,
     last_video_stats: Option<(u64, Instant)>,
@@ -498,6 +499,7 @@ pub(crate) fn spawn(init: DriverInit) -> Result<(StreamHandle, std::thread::Join
         pending_keys: Vec::new(),
         pending_mouse: Vec::new(),
         last_keyframe_request: None,
+        keyframe_backoff: 0,
         stats: NetworkStats::default(),
         last_video_stats: None,
         last_audio_stats: None,
@@ -908,7 +910,8 @@ impl Driver {
 
     fn keyframe_interval(&self) -> Duration {
         let rtt_ms = self.stats.rtt_ms.unwrap_or(0.0);
-        KEYFRAME_REQUEST_MIN_INTERVAL.max(Duration::from_secs_f32(rtt_ms / 1000.0))
+        let base = KEYFRAME_REQUEST_MIN_INTERVAL.max(Duration::from_secs_f32(rtt_ms / 1000.0));
+        base * (1u32 << self.keyframe_backoff.min(3))
     }
 
     fn schedule_keyframe(&mut self, now: Instant) {
@@ -929,6 +932,7 @@ impl Driver {
             return false;
         }
         self.last_keyframe_request = Some(now);
+        self.keyframe_backoff = self.keyframe_backoff.saturating_add(1).min(3);
         self.stats.keyframe_requests += 1;
         tracing::debug!("requesting keyframe");
         if let Some(rx) = self.rtc.direct_api().stream_rx_by_mid(self.video_mid, None) {
@@ -1144,6 +1148,7 @@ impl Driver {
                 self.waiting_for_clean_frame = false;
                 self.keyframe_due = None;
                 self.last_keyframe_request = None;
+                self.keyframe_backoff = 0;
             } else if !d.contiguous {
                 self.stats.packets_lost_total += 1;
                 self.keyframe_needed = true;
@@ -1160,7 +1165,7 @@ impl Driver {
                 arrival: d.network_time,
                 keyframe,
                 contiguous,
-                needs_keyframe: false,
+                needs_keyframe: self.keyframe_needed,
             };
             self.playout.push(frame, now, !contiguous);
         } else if d.mid == self.audio_mid {
