@@ -415,7 +415,7 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 
 | Setting | Notes |
 |---|---|
-| Interface scale | 90 / 100 / 110 / 125%; applies immediately, defaults to 100% for 1280×800 |
+| Interface scale | 40 / 50 / 60 / 70 / 80 / 90 / 100 / 110 / 125%; applies immediately, defaults to 100% (pinned to 100% on 1280×800) |
 | Reduce motion | disables spinners and scroll animation |
 | Resolution | 720p, 1080p or 1440p, plus a **High bitrate** toggle for 720p/1080p (`tizen` versus `android`/`windows` profiles). 1440p always uses the 30 Mbps profile and requires a 1440p/4K console display mode |
 | H.264 profile | Main (default), High (experimental, falls back if the server doesn't offer it), Baseline |

@@ -218,7 +218,7 @@ impl MouseMode {
     }
 }
 
-pub const UI_SCALES: [f32; 4] = [0.9, 1.0, 1.1, 1.25];
+pub const UI_SCALES: [f32; 9] = [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25];
 
 fn default_ui_scale() -> f32 {
     1.0
