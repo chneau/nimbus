@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/xcloud", "crates/media", "crates/nimbus"]
+exclude = ["vendor/android-activity"]
 
 [workspace.package]
 version = "1.0.8"
@@ -44,3 +45,6 @@ debug = false
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[patch.crates-io]
+android-activity = { path = "vendor/android-activity" }

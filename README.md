@@ -12,7 +12,7 @@ and tuned for picture quality, frame rate and latency:
 ```
 UDP ─► str0m (WebRTC, sans-IO) ─► H.264 frames ─► VideoToolbox (Mac) / VA-API (Deck) / Media Foundation or OpenH264 (Windows) / MediaCodec or OpenH264 (Android) ─► wgpu (YUV→RGB + optional FSR1 / CAS) ─► display
                      ▲                                                                                        
-controller events (gilrs thread on desktop, JNI poll on Android) ─► input packets (sent immediately)
+controller events (gilrs thread on desktop, raw Android input hook on Android) ─► input packets (sent immediately)
 ```
 
 ## Install
@@ -59,7 +59,8 @@ For faster local iteration, `gradle -p packaging/android -PnimbusProfile=android
 release profile for performance measurements.
 
 The APK uses MediaCodec hardware H.264 decode with an OpenH264 fallback, and
-physical controllers through Android `InputDevice`; touch drives the UI. It
+physical controllers through Android's raw input queue with `InputDevice`
+discovery; touch drives the UI. It
 targets Android 8.0+ arm64. The release APK is debug-signed.
 
 The macOS installer uses `/Applications` when writable, otherwise
@@ -259,9 +260,10 @@ present interval spread (`present 11-22 ms` on a 90 Hz panel, `16-17 ms` at
 * Up to **4 controllers** for local co-op, hot-plugged at any time. Each
   controller gets a stable player slot (P1-P4), registers on the stream's
   control channel, and sends its own input state; rumble is routed back to the
-  matching player. Android controllers are polled from `InputDevice` at 125 Hz
-  while one is attached and at 2 Hz otherwise, and take the first free player
-  slot; Android has no rumble backend.
+  matching player. Android controllers are event driven through a raw input
+  hook, with `InputDevice` presence polled at 10 Hz while one is attached and
+  at 2 Hz otherwise; they take the first free player slot, and Android has no
+  rumble backend.
 * Per-console and per-title stream profiles: save resolution, bitrate,
   presentation, forced FPS, audio and playout settings for the current target
   from the in-stream menu; they apply automatically on the next stream.
@@ -505,8 +507,9 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   Gyro and touchpads are exposed through Steam Input, not gilrs.
 * Rumble is unavailable on Android. On macOS it uses gilrs force feedback when
   the controller exposes it. Controllers are read through IOKit HID (Mac) /
-  evdev with the SDL GameControllerDB (Deck) / Android `InputDevice` key and
-  axis codes (Android), covering Xbox, DualShock 4, DualSense and Switch Pro.
+  evdev with the SDL GameControllerDB (Deck) / Android raw gamepad input events
+  with `InputDevice` key and axis codes (Android), covering Xbox, DualShock 4,
+  DualSense and Switch Pro.
 * The Settings screen shows an active `NIMBUS_PLAYOUT_MS` override. Advanced
   options are grouped separately; zero-copy and start-fullscreen are next-stream
   / next-launch settings, while playout, presentation, forced FPS, upscaling
