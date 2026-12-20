@@ -17,6 +17,115 @@ use crate::shared::{MainMsg, MainTx, NavAction, Shared, UiInput, UiMsg};
 
 const MENU_REPAINT: Duration = Duration::from_millis(500);
 const VIDEO_RTP_HZ: f32 = 90_000.0;
+const GENERATED_LEAD: Duration = Duration::from_micros(700);
+
+fn display_interval(display_hz: f32) -> Option<Duration> {
+    if display_hz.is_finite() && (20.0..=360.0).contains(&display_hz) {
+        Some(Duration::from_secs_f32(1.0 / display_hz))
+    } else {
+        None
+    }
+}
+
+struct FrameFlowPacer {
+    next_tick: Option<Instant>,
+    pending: Option<DecodedPicture>,
+    last_rtp: Option<u32>,
+    last_decoded: Option<Instant>,
+    interval: Option<Duration>,
+    last_source: Option<Instant>,
+}
+
+impl FrameFlowPacer {
+    fn new() -> Self {
+        Self {
+            next_tick: None,
+            pending: None,
+            last_rtp: None,
+            last_decoded: None,
+            interval: None,
+            last_source: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    fn observe(&mut self, pic: &DecodedPicture) {
+        let mut measured = false;
+        if let Some(last_rtp) = self.last_rtp {
+            let delta = pic.rtp_timestamp.wrapping_sub(last_rtp) as i32;
+            if delta > 0 {
+                let interval = Duration::from_secs_f64(delta as f64 / VIDEO_RTP_HZ as f64);
+                if (Duration::from_millis(2)..=Duration::from_millis(100)).contains(&interval) {
+                    self.interval = Some(interval);
+                    measured = true;
+                }
+            }
+        }
+        if !measured && let Some(last_decoded) = self.last_decoded {
+            let elapsed = pic.decoded.saturating_duration_since(last_decoded);
+            if (Duration::from_millis(2)..=Duration::from_millis(100)).contains(&elapsed) {
+                self.interval = Some(elapsed);
+            }
+        }
+        self.last_rtp = Some(pic.rtp_timestamp);
+        self.last_decoded = Some(pic.decoded);
+    }
+
+    fn source_interval(&self, stream_fps: f32) -> Option<Duration> {
+        self.interval.or_else(|| {
+            (stream_fps.is_finite() && (10.0..=240.0).contains(&stream_fps))
+                .then(|| Duration::from_secs_f32(1.0 / stream_fps))
+        })
+    }
+
+    fn should_pace(&self, display_hz: f32, stream_fps: f32) -> bool {
+        let Some(display) = display_interval(display_hz) else {
+            return false;
+        };
+        let Some(source) = self.source_interval(stream_fps) else {
+            return false;
+        };
+        display.as_secs_f64() < source.as_secs_f64() * 0.95
+    }
+
+    fn alpha(&self, now: Instant, interval: Duration) -> f32 {
+        let Some(last) = self.last_source else {
+            return 0.5;
+        };
+        let elapsed = now.saturating_duration_since(last).as_secs_f64();
+        (elapsed / interval.as_secs_f64()).clamp(0.0, 1.0) as f32
+    }
+
+    fn advance(tick: Instant, step: Duration, now: Instant) -> Instant {
+        let mut next = tick + step;
+        if next <= now {
+            let behind = now.duration_since(next);
+            let steps = behind.as_nanos() / step.as_nanos() + 1;
+            next += step * u32::try_from(steps).unwrap_or(u32::MAX);
+        }
+        next
+    }
+}
+
+fn upload_and_present(
+    renderer: &mut Renderer,
+    app: &mut App,
+    pic: &DecodedPicture,
+    sharpness: f32,
+) -> Option<Instant> {
+    renderer.upload(&pic.frame, sharpness);
+    let info = renderer.render_video_only(true)?;
+    app.on_presented(
+        pic,
+        info.surface_wait_ms,
+        info.submitted_at,
+        info.presented_at,
+    );
+    Some(info.presented_at)
+}
 
 fn interpolation_delay(
     stream_fps: f32,
@@ -54,7 +163,7 @@ fn schedule_blend(
 ) -> Option<Instant> {
     let delay = interpolation_delay(stream_fps, pic, *last);
     *last = Some((pic.rtp_timestamp, pic.decoded));
-    if !enabled || !renderer.can_interpolate() {
+    if !enabled || !renderer.can_generate() {
         return None;
     }
     Some(presented_at + delay?)
@@ -212,6 +321,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
     let mut navs: Vec<NavAction> = Vec::new();
     let mut next_repaint: Option<Instant> = Some(Instant::now());
     let mut pending_pic: Option<DecodedPicture> = None;
+    let mut flow_pacer = FrameFlowPacer::new();
     let mut text_input_active = false;
     let mut present_pref = app.settings.present;
     let mut blend_at: Option<Instant> = None;
@@ -393,9 +503,12 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
 
         let paused_for_menu = app.stream.as_ref().is_some_and(|s| s.menu_open);
         let streaming = app.is_streaming();
-        let blend_enabled = app.settings.frame_generation == FrameGeneration::Blend;
+        let frame_gen = app.settings.frame_generation;
+        let generated_enabled = frame_gen != FrameGeneration::Off;
+        let flow_enabled = frame_gen == FrameGeneration::Flow
+            && app.settings.upscaling != crate::settings::Upscaling::Fsr;
         if let Some(at) = blend_at
-            && (!streaming || paused_for_menu || !blend_enabled)
+            && (!streaming || paused_for_menu || !generated_enabled)
         {
             if next_repaint == Some(at) {
                 next_repaint = None;
@@ -404,7 +517,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         }
         if let Some(at) = blend_at
             && Instant::now() >= at
-            && !renderer.can_interpolate()
+            && !renderer.can_generate()
         {
             if next_repaint == Some(at) {
                 next_repaint = None;
@@ -447,38 +560,116 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                         .is_some_and(|t| t.elapsed() >= Duration::from_secs(5))
             });
         if direct_video {
-            if let Some(pic) = app.take_picture() {
-                renderer.set_sharpness(app.settings.sharpness);
-                renderer.set_color(app.settings.contrast, app.settings.vibrance);
-                renderer.set_upscaling(app.settings.upscaling);
-                renderer.set_scaling(app.settings.scaling);
-                renderer.set_hdr(app.settings.hdr);
-                renderer.set_frame_generation(app.settings.frame_generation);
-                renderer.upload(&pic.frame, app.settings.sharpness);
+            renderer.set_sharpness(app.settings.sharpness);
+            renderer.set_color(app.settings.contrast, app.settings.vibrance);
+            renderer.set_upscaling(app.settings.upscaling);
+            renderer.set_scaling(app.settings.scaling);
+            renderer.set_hdr(app.settings.hdr);
+            renderer.set_frame_generation(app.settings.frame_generation);
+            let stream_fps = app.stream.as_ref().map_or(0.0, |s| s.decode.stream_fps);
+            let sharpness = app.settings.sharpness;
+            if flow_enabled {
                 blend_at = None;
-                if let Some(info) = renderer.render_video_only(true) {
-                    let presented_at = info.presented_at;
-                    app.on_presented(&pic, info.surface_wait_ms, info.submitted_at, presented_at);
-                    blend_at = schedule_blend(
-                        blend_enabled,
-                        &renderer,
-                        app.stream.as_ref().map_or(0.0, |s| s.decode.stream_fps),
-                        &pic,
-                        &mut last_decoded,
-                        presented_at,
-                    );
+                let display_step = display_interval(display_hz);
+                if let Some(pic) = app.take_picture() {
+                    flow_pacer.observe(&pic);
+                    let pacing =
+                        display_step.is_some() && flow_pacer.should_pace(display_hz, stream_fps);
+                    let now = Instant::now();
+                    let due = flow_pacer
+                        .next_tick
+                        .is_none_or(|tick| now + GENERATED_LEAD >= tick);
+                    if !pacing || due {
+                        let tick = flow_pacer.next_tick;
+                        if let Some(presented_at) =
+                            upload_and_present(&mut renderer, &mut app, &pic, sharpness)
+                        {
+                            flow_pacer.last_source = Some(presented_at);
+                            if pacing {
+                                let step = display_step.unwrap_or(Duration::from_millis(11));
+                                flow_pacer.next_tick = Some(match tick {
+                                    Some(t) => FrameFlowPacer::advance(t, step, presented_at),
+                                    None => presented_at + step,
+                                });
+                            } else {
+                                flow_pacer.next_tick = None;
+                            }
+                        }
+                    } else {
+                        flow_pacer.pending = Some(pic);
+                    }
                 }
-            } else if let Some(at) = blend_at
-                && Instant::now() >= at
-            {
-                if renderer.can_interpolate() {
-                    let _ = renderer.render_video_only_interpolated(true);
+                let pacing =
+                    display_step.is_some() && flow_pacer.should_pace(display_hz, stream_fps);
+                if pacing {
+                    let step = display_step.unwrap_or(Duration::from_millis(11));
+                    if let Some(tick) = flow_pacer.next_tick
+                        && Instant::now() + GENERATED_LEAD >= tick
+                    {
+                        if let Some(pic) = flow_pacer.pending.take() {
+                            if let Some(presented_at) =
+                                upload_and_present(&mut renderer, &mut app, &pic, sharpness)
+                            {
+                                flow_pacer.last_source = Some(presented_at);
+                            }
+                        } else if renderer.can_generate() {
+                            let interval =
+                                flow_pacer.source_interval(stream_fps).unwrap_or(step * 2);
+                            let alpha = flow_pacer.alpha(Instant::now(), interval);
+                            if let Some(info) = renderer.render_video_only_generated(true, alpha) {
+                                app.on_generated_presented(info.presented_at);
+                            }
+                        }
+                        flow_pacer.next_tick =
+                            Some(FrameFlowPacer::advance(tick, step, Instant::now()));
+                    }
+                    next_repaint = flow_pacer
+                        .next_tick
+                        .map(|tick| tick.checked_sub(GENERATED_LEAD).unwrap_or(tick));
+                } else {
+                    if let Some(pic) = flow_pacer.pending.take()
+                        && let Some(presented_at) =
+                            upload_and_present(&mut renderer, &mut app, &pic, sharpness)
+                    {
+                        flow_pacer.last_source = Some(presented_at);
+                    }
+                    flow_pacer.next_tick = None;
+                    next_repaint = None;
                 }
-                blend_at = None;
+            } else {
+                if let Some(pic) = app.take_picture() {
+                    renderer.upload(&pic.frame, app.settings.sharpness);
+                    blend_at = None;
+                    if let Some(info) = renderer.render_video_only(true) {
+                        let presented_at = info.presented_at;
+                        app.on_presented(
+                            &pic,
+                            info.surface_wait_ms,
+                            info.submitted_at,
+                            presented_at,
+                        );
+                        blend_at = schedule_blend(
+                            generated_enabled,
+                            &renderer,
+                            stream_fps,
+                            &pic,
+                            &mut last_decoded,
+                            presented_at,
+                        );
+                    }
+                } else if let Some(at) = blend_at
+                    && Instant::now() >= at
+                {
+                    if renderer.can_generate() {
+                        let _ = renderer.render_video_only_generated(true, 0.5);
+                    }
+                    blend_at = None;
+                }
+                next_repaint = blend_at;
             }
-            next_repaint = blend_at;
             continue;
         }
+        flow_pacer.reset();
 
         if let Some(nav) = navs.first().copied() {
             navs.remove(0);
@@ -569,7 +760,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         }
 
         renderer.set_frame_generation(app.settings.frame_generation);
-        if app.settings.frame_generation != FrameGeneration::Blend {
+        if app.settings.frame_generation == FrameGeneration::Off {
             blend_at = None;
         }
         if !surface_lost && !menu_open {
@@ -593,13 +784,13 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         let draw_video = app.is_streaming();
         let blend_due = pending_pic.is_none()
             && blend_at.is_some_and(|t| Instant::now() >= t)
-            && renderer.can_interpolate();
+            && renderer.can_generate();
         let mut render_ms = 0.0;
         let mut surface_wait_ms = 0.0;
         if !surface_lost && !suspend_pending {
             let render_start = Instant::now();
             let render_info = if blend_due {
-                renderer.render_interpolated(draw_video, &ctx, output, ppp)
+                renderer.render_interpolated(draw_video, &ctx, output, ppp, 0.5)
             } else {
                 renderer.render(draw_video, &ctx, output, ppp)
             };
@@ -611,7 +802,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                 let presented_at = info.presented_at;
                 app.on_presented(&pic, info.surface_wait_ms, info.submitted_at, presented_at);
                 blend_at = schedule_blend(
-                    app.settings.frame_generation == FrameGeneration::Blend,
+                    app.settings.frame_generation != FrameGeneration::Off,
                     &renderer,
                     app.stream.as_ref().map_or(0.0, |s| s.decode.stream_fps),
                     &pic,

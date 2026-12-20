@@ -64,14 +64,16 @@ pub enum FrameGeneration {
     #[default]
     Off,
     Blend,
+    Flow,
 }
 
 impl FrameGeneration {
-    pub const ALL: [FrameGeneration; 2] = [Self::Off, Self::Blend];
+    pub const ALL: [FrameGeneration; 3] = [Self::Off, Self::Blend, Self::Flow];
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "Off",
-            Self::Blend => "Smooth blend (experimental)",
+            Self::Blend => "Smooth blend",
+            Self::Flow => "Motion flow",
         }
     }
 }

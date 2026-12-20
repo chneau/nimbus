@@ -236,8 +236,9 @@ Nimbus in the Performance tab of the quick access menu. xCloud sends 60 fps, and
 a 90 Hz scanout holds each frame for one or two refreshes, which reads as
 constant micro-stutter at 4 ms pipeline latency. The stats overlay shows the
 present interval spread (`present 11-22 ms` on a 90 Hz panel, `16-17 ms` at
-60 Hz). Frame generation can blend an intermediate frame but adds GPU work and
-is off by default.
+60 Hz). Motion flow frame generation can extrapolate intermediate frames up to
+the 90 Hz refresh, with a block-matching motion field estimated on the GPU; it
+adds GPU work and is off by default.
 
 ## Features
 
@@ -276,7 +277,8 @@ is off by default.
   resolution and bitrate down under congestion and back up when healthy.
 * **Picture features**: Fit/Stretch/Crop/Integer scaling, optional HDR
   tone-mapped output when the display surface advertises an HDR color space,
-  and experimental blend-based frame generation between decoded frames.
+  and experimental frame generation: a 50/50 blend or block-matching motion
+  flow paced to high-refresh displays such as the 90 Hz Steam Deck panel.
 * Per-console and per-title stream profiles: save resolution, bitrate,
   presentation, forced FPS, audio and playout settings for the current target
   from the in-stream menu; they apply automatically on the next stream.
@@ -460,7 +462,7 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 | Accounts | Settings → Account: add, switch and sign out saved Microsoft/Xbox accounts; tokens, settings and profiles are per account |
 | Scaling | Fit, Stretch, Fill (crop) or Integer scaling; applies live and works with FSR |
 | HDR output | Off or HDR tone-mapped output when the surface supports PQ/HLG/extended sRGB; SDR content is encoded with headroom, not decoded from an HDR stream |
-| Frame generation | Off or experimental 50/50 blend of previous/current frames at the midpoint between decoded frames; disabled with FSR |
+| Frame generation | Off, Smooth blend (50/50 previous/current frame), or Motion flow (block-matching motion extrapolation paced to the display refresh, e.g. 60 fps to 90 Hz); disabled with FSR |
 | Adaptive resolution & bitrate | Uses loss/jitter/RTT to change `userRequestedResolutionUpdate` and `rateControlBitrateUpdate` at runtime within the configured bitrate cap |
 | Voice chat microphone | Captures the default microphone, encodes 20 ms Opus frames and writes them to the negotiated audio track; Android asks for microphone permission |
 | On-screen touch gamepad (Android) | Multi-touch overlay with sticks, D-pad, face buttons, shoulders/triggers and menu/view/nexus; touches outside the pad still drive the UI |
@@ -532,7 +534,8 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
 * Settings → About & updates shows the build tag and commit. Manual checks read the latest `vMAJOR.MINOR.PATCH` GitHub release, verify `SHA256SUMS`, and only replace the current install after explicit confirmation; the running stream is never restarted. Linux/Steam Deck replaces `~/Applications/nimbus`; Windows replaces the running `nimbus.exe`. Arriving builds take effect at the next launch. Release notes open in the browser.
 * Not implemented yet: true HDR/10-bit stream decoding (xCloud SDR H.264 is
   expanded to an HDR surface instead), Apple MetalFX/ML super-resolution,
-  motion-compensated frame generation, native gyro/touchpad passthrough (both
+  full optical-flow interpolation with occlusion handling (Motion flow estimates
+  a block motion field and extrapolates forward), native gyro/touchpad passthrough (both
   are remapped client-side), and desktop picture-in-picture.
   Voice chat depends on the remote session accepting client Opus audio; no
   SDP renegotiation path is used yet.

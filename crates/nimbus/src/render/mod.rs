@@ -35,6 +35,16 @@ struct FsrParams {
     _pad: [f32; 3],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct FlowParams {
+    src: [f32; 2],
+    flow: [f32; 2],
+    alpha: f32,
+    range: f32,
+    _pad: [f32; 2],
+}
+
 #[derive(Clone, Copy)]
 struct FsrPlan {
     src: (u32, u32),
@@ -135,6 +145,20 @@ struct BlendState {
 struct BlendPipeline {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+}
+
+struct FlowPipelines {
+    motion_layout: wgpu::BindGroupLayout,
+    motion_pipeline: wgpu::ComputePipeline,
+    composite_layout: wgpu::BindGroupLayout,
+    composite_pipeline: wgpu::RenderPipeline,
+}
+
+struct FlowTargets {
+    width: u32,
+    height: u32,
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
 }
 
 #[cfg(target_os = "linux")]
@@ -245,6 +269,7 @@ pub struct Renderer {
     blit_pipeline: wgpu::RenderPipeline,
     hdr_pipeline: Option<wgpu::RenderPipeline>,
     blend_pipeline: Option<BlendPipeline>,
+    flow_pipeline: Option<FlowPipelines>,
     fsr_pipeline: wgpu::ComputePipeline,
     bind_layout: wgpu::BindGroupLayout,
     blit_bind_layout: wgpu::BindGroupLayout,
@@ -252,11 +277,14 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     params: wgpu::Buffer,
     fsr_params: wgpu::Buffer,
+    flow_params: wgpu::Buffer,
     dummy: wgpu::Texture,
     video: Option<VideoTextures>,
     video_params: VideoParams,
+    flow_params_data: FlowParams,
     fsr: Option<FsrTargets>,
     hdr_source: Option<HdrSource>,
+    flow_targets: Option<FlowTargets>,
     blend: Option<BlendState>,
     frame_generation: FrameGeneration,
     upscaling: Upscaling,
@@ -776,6 +804,12 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let flow_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("flow params"),
+            size: std::mem::size_of::<FlowParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let max_texture_side = device.limits().max_texture_dimension_2d;
         let dummy = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dummy"),
@@ -838,6 +872,7 @@ impl Renderer {
             blit_pipeline,
             hdr_pipeline,
             blend_pipeline: None,
+            flow_pipeline: None,
             fsr_pipeline,
             bind_layout,
             blit_bind_layout,
@@ -845,6 +880,7 @@ impl Renderer {
             sampler,
             params,
             fsr_params,
+            flow_params,
             dummy,
             video: None,
             video_params: VideoParams {
@@ -856,8 +892,16 @@ impl Renderer {
                 contrast: 1.0,
                 vibrance: 1.0,
             },
+            flow_params_data: FlowParams {
+                src: [0.0; 2],
+                flow: [0.0; 2],
+                alpha: 0.0,
+                range: 20.0,
+                _pad: [0.0; 2],
+            },
             fsr: None,
             hdr_source: None,
+            flow_targets: None,
             blend: None,
             frame_generation: FrameGeneration::Off,
             upscaling: Upscaling::Off,
@@ -959,6 +1003,7 @@ impl Renderer {
             self.config.height = height;
         }
         self.blend = None;
+        self.flow_targets = None;
         self.surface.configure(&self.device, &self.config);
     }
 
@@ -972,6 +1017,7 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.blend = None;
+        self.flow_targets = None;
         self.surface.configure(&self.device, &self.config);
     }
 
@@ -1011,6 +1057,7 @@ impl Renderer {
         self.video = None;
         self.fsr = None;
         self.blend = None;
+        self.flow_targets = None;
         #[cfg(target_os = "linux")]
         {
             self.pending_dmabuf = None;
@@ -1392,7 +1439,7 @@ impl Renderer {
                 true
             }
         };
-        if self.frame_generation == FrameGeneration::Blend {
+        if self.frame_generation != FrameGeneration::Off {
             if !uploaded || self.upscaling == Upscaling::Fsr {
                 self.blend = None;
             } else if self.blend.as_ref().is_some_and(|blend| {
@@ -1442,6 +1489,36 @@ impl Renderer {
             self.queue
                 .write_buffer(&self.params, 0, bytemuck::bytes_of(&self.video_params));
         }
+        let flow_params = FlowParams {
+            src: [frame.width as f32, frame.height as f32],
+            flow: [
+                frame.width.div_ceil(16).max(1) as f32,
+                frame.height.div_ceil(16).max(1) as f32,
+            ],
+            alpha: self.flow_params_data.alpha,
+            range: 20.0,
+            _pad: [0.0; 2],
+        };
+        if flow_params != self.flow_params_data {
+            self.flow_params_data = flow_params;
+            self.queue.write_buffer(
+                &self.flow_params,
+                0,
+                bytemuck::bytes_of(&self.flow_params_data),
+            );
+        }
+    }
+
+    pub fn set_flow_phase(&mut self, phase: f32) {
+        let alpha = phase.clamp(0.0, 1.0);
+        if self.flow_params_data.alpha != alpha {
+            self.flow_params_data.alpha = alpha;
+            self.queue.write_buffer(
+                &self.flow_params,
+                0,
+                bytemuck::bytes_of(&self.flow_params_data),
+            );
+        }
     }
 
     pub fn set_sharpness(&mut self, sharpness: f32) {
@@ -1469,6 +1546,7 @@ impl Renderer {
         }
         if upscaling == Upscaling::Fsr {
             self.blend = None;
+            self.flow_targets = None;
         }
         self.upscaling = upscaling;
     }
@@ -1479,8 +1557,14 @@ impl Renderer {
         }
         self.frame_generation = mode;
         self.blend = None;
-        if mode == FrameGeneration::Blend && self.blend_pipeline.is_none() {
-            self.blend_pipeline = Some(self.create_blend_pipeline());
+        match mode {
+            FrameGeneration::Blend if self.blend_pipeline.is_none() => {
+                self.blend_pipeline = Some(self.create_blend_pipeline());
+            }
+            FrameGeneration::Flow if self.flow_pipeline.is_none() => {
+                self.flow_pipeline = Some(self.create_flow_pipelines());
+            }
+            _ => {}
         }
     }
 
@@ -1553,6 +1637,167 @@ impl Renderer {
         BlendPipeline { layout, pipeline }
     }
 
+    fn create_flow_pipelines(&self) -> FlowPipelines {
+        let motion_shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("flow estimate"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("flow_estimate.wgsl").into()),
+            });
+        let texture_entry = |binding, visibility, filterable| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let uniform_entry = |visibility| wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let motion_layout =
+            self.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("flow estimate"),
+                    entries: &[
+                        uniform_entry(wgpu::ShaderStages::COMPUTE),
+                        texture_entry(1, wgpu::ShaderStages::COMPUTE, false),
+                        texture_entry(2, wgpu::ShaderStages::COMPUTE, false),
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 3,
+                            visibility: wgpu::ShaderStages::COMPUTE,
+                            ty: wgpu::BindingType::StorageTexture {
+                                access: wgpu::StorageTextureAccess::WriteOnly,
+                                format: wgpu::TextureFormat::Rgba8Unorm,
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                            },
+                            count: None,
+                        },
+                    ],
+                });
+        let motion_pipeline_layout =
+            self.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("flow estimate"),
+                    bind_group_layouts: &[Some(&motion_layout)],
+                    immediate_size: 0,
+                });
+        let motion_pipeline =
+            self.device
+                .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("flow estimate"),
+                    layout: Some(&motion_pipeline_layout),
+                    module: &motion_shader,
+                    entry_point: Some("cs_motion"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
+        let composite_shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("flow composite"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("flow.wgsl").into()),
+            });
+        let composite_layout =
+            self.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("flow composite"),
+                    entries: &[
+                        uniform_entry(wgpu::ShaderStages::FRAGMENT),
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        texture_entry(2, wgpu::ShaderStages::FRAGMENT, true),
+                        texture_entry(3, wgpu::ShaderStages::FRAGMENT, true),
+                    ],
+                });
+        let composite_pipeline_layout =
+            self.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("flow composite"),
+                    bind_group_layouts: &[Some(&composite_layout)],
+                    immediate_size: 0,
+                });
+        let composite_pipeline =
+            self.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("flow composite"),
+                    layout: Some(&composite_pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &composite_shader,
+                        entry_point: Some("vs_main"),
+                        buffers: &[],
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &composite_shader,
+                        entry_point: Some("fs_flow"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.sdr_format,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
+        FlowPipelines {
+            motion_layout,
+            motion_pipeline,
+            composite_layout,
+            composite_pipeline,
+        }
+    }
+
+    fn ensure_flow_targets(&mut self, src_width: u32, src_height: u32) {
+        let width = src_width.div_ceil(16).max(1);
+        let height = src_height.div_ceil(16).max(1);
+        if self
+            .flow_targets
+            .as_ref()
+            .is_some_and(|targets| targets.width == width && targets.height == height)
+        {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("flow"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.flow_targets = Some(FlowTargets {
+            width,
+            height,
+            _texture: texture,
+            view,
+        });
+    }
+
     fn new_blend_state(&self, width: u32, height: u32, pending_capture: bool) -> BlendState {
         let make = |label: &str| {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -1588,29 +1833,33 @@ impl Renderer {
         }
     }
 
-    pub fn can_interpolate(&self) -> bool {
-        self.frame_generation == FrameGeneration::Blend
-            && self.upscaling != Upscaling::Fsr
+    pub fn can_generate(&self) -> bool {
+        let ready = self.upscaling != Upscaling::Fsr
             && self.video.is_some()
-            && self.blend_pipeline.is_some()
             && self.blend.as_ref().is_some_and(|blend| {
                 blend.has_previous && !blend.pending_capture && blend.bind_group.is_some()
-            })
+            });
+        ready
+            && match self.frame_generation {
+                FrameGeneration::Off => false,
+                FrameGeneration::Blend => self.blend_pipeline.is_some(),
+                FrameGeneration::Flow => {
+                    self.flow_pipeline.is_some() && self.flow_targets.is_some()
+                }
+            }
     }
 
     fn encode_blend_capture(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        let Some(blend_pipeline) = self.blend_pipeline.as_ref() else {
-            return;
-        };
         let Some(video) = self.video.as_ref() else {
             return;
         };
-        let Some(blend) = self.blend.as_mut() else {
+        let Some(blend) = self.blend.as_ref() else {
             return;
         };
         if !blend.pending_capture || blend.width != video.width || blend.height != video.height {
             return;
         }
+        let (width, height) = (blend.width, blend.height);
         let dest = if blend.has_capture {
             1 - blend.current
         } else {
@@ -1635,36 +1884,152 @@ impl Renderer {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &video.bind_group, &[]);
-            pass.set_viewport(0.0, 0.0, blend.width as f32, blend.height as f32, 0.0, 1.0);
+            pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
             pass.draw(0..3, 0..1);
         }
-        blend.has_previous = blend.has_capture;
-        blend.current = dest;
-        blend.has_capture = true;
-        blend.pending_capture = false;
-        if blend.has_previous {
-            let previous = 1 - blend.current;
-            let current = blend.current;
-            blend.bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("blend"),
-                layout: &blend_pipeline.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&blend.slots[previous].view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&blend.slots[current].view),
-                    },
-                ],
-            }));
-        } else {
+        let has_previous = {
+            let blend = self
+                .blend
+                .as_mut()
+                .unwrap_or_else(|| unreachable!("blend state exists"));
+            blend.has_previous = blend.has_capture;
+            blend.current = dest;
+            blend.has_capture = true;
+            blend.pending_capture = false;
             blend.bind_group = None;
+            blend.has_previous
+        };
+        if !has_previous {
+            return;
+        }
+        match self.frame_generation {
+            FrameGeneration::Blend => {
+                let Some(blend_pipeline) = self.blend_pipeline.as_ref() else {
+                    return;
+                };
+                let blend = self
+                    .blend
+                    .as_ref()
+                    .unwrap_or_else(|| unreachable!("blend state exists"));
+                let previous = 1 - blend.current;
+                let current = blend.current;
+                let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("blend"),
+                    layout: &blend_pipeline.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(
+                                &blend.slots[previous].view,
+                            ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(
+                                &blend.slots[current].view,
+                            ),
+                        },
+                    ],
+                });
+                if let Some(blend) = self.blend.as_mut() {
+                    blend.bind_group = Some(bind_group);
+                }
+            }
+            FrameGeneration::Flow => {
+                self.ensure_flow_targets(width, height);
+                let Some(flow_pipeline) = self.flow_pipeline.as_ref() else {
+                    return;
+                };
+                let Some(targets) = self.flow_targets.as_ref() else {
+                    return;
+                };
+                let motion_bind_group = {
+                    let blend = self
+                        .blend
+                        .as_ref()
+                        .unwrap_or_else(|| unreachable!("blend state exists"));
+                    let previous = 1 - blend.current;
+                    let current = blend.current;
+                    self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("flow motion"),
+                        layout: &flow_pipeline.motion_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.flow_params.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(
+                                    &blend.slots[previous].view,
+                                ),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::TextureView(
+                                    &blend.slots[current].view,
+                                ),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: wgpu::BindingResource::TextureView(&targets.view),
+                            },
+                        ],
+                    })
+                };
+                {
+                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some("flow motion"),
+                        timestamp_writes: None,
+                    });
+                    pass.set_pipeline(&flow_pipeline.motion_pipeline);
+                    pass.set_bind_group(0, &motion_bind_group, &[]);
+                    pass.dispatch_workgroups(
+                        targets.width.div_ceil(8),
+                        targets.height.div_ceil(8),
+                        1,
+                    );
+                }
+                let composite_bind_group = {
+                    let blend = self
+                        .blend
+                        .as_ref()
+                        .unwrap_or_else(|| unreachable!("blend state exists"));
+                    let current = blend.current;
+                    self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("flow composite"),
+                        layout: &flow_pipeline.composite_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.flow_params.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::TextureView(
+                                    &blend.slots[current].view,
+                                ),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: wgpu::BindingResource::TextureView(&targets.view),
+                            },
+                        ],
+                    })
+                };
+                if let Some(blend) = self.blend.as_mut() {
+                    blend.bind_group = Some(composite_bind_group);
+                }
+            }
+            FrameGeneration::Off => {}
         }
     }
 
@@ -1913,7 +2278,9 @@ impl Renderer {
         egui_ctx: &egui::Context,
         mut output: egui::FullOutput,
         pixels_per_point: f32,
+        phase: f32,
     ) -> Option<FrameInfo> {
+        self.set_flow_phase(phase);
         let mut textures = std::mem::take(&mut output.textures_delta);
         self.upload_egui_textures(&mut textures);
         let result =
@@ -1926,7 +2293,12 @@ impl Renderer {
         self.render_inner(draw_video, None, false)
     }
 
-    pub fn render_video_only_interpolated(&mut self, draw_video: bool) -> Option<FrameInfo> {
+    pub fn render_video_only_generated(
+        &mut self,
+        draw_video: bool,
+        phase: f32,
+    ) -> Option<FrameInfo> {
+        self.set_flow_phase(phase);
         self.render_inner(draw_video, None, true)
     }
 
@@ -1936,7 +2308,7 @@ impl Renderer {
         egui: Option<(&egui::Context, egui::FullOutput, f32)>,
         interpolate: bool,
     ) -> Option<FrameInfo> {
-        if interpolate && !self.can_interpolate() {
+        if interpolate && !self.can_generate() {
             return None;
         }
         #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -2101,7 +2473,7 @@ impl Renderer {
             Vec::new()
         };
 
-        if draw_video && self.frame_generation == FrameGeneration::Blend {
+        if draw_video && self.frame_generation != FrameGeneration::Off {
             self.encode_blend_capture(&mut encoder);
         }
 
@@ -2170,10 +2542,6 @@ impl Renderer {
                     .blend
                     .as_ref()
                     .unwrap_or_else(|| unreachable!("interpolation requires blend state"));
-                let pipeline = self
-                    .blend_pipeline
-                    .as_ref()
-                    .unwrap_or_else(|| unreachable!("interpolation requires blend pipeline"));
                 let bind_group = blend
                     .bind_group
                     .as_ref()
@@ -2184,7 +2552,20 @@ impl Renderer {
                     (self.config.width, self.config.height),
                 );
                 pass.set_viewport(rect.x, rect.y, rect.w, rect.h, 0.0, 1.0);
-                pass.set_pipeline(&pipeline.pipeline);
+                match self.frame_generation {
+                    FrameGeneration::Flow => {
+                        let pipeline = self.flow_pipeline.as_ref().unwrap_or_else(|| {
+                            unreachable!("interpolation requires flow pipeline")
+                        });
+                        pass.set_pipeline(&pipeline.composite_pipeline);
+                    }
+                    _ => {
+                        let pipeline = self.blend_pipeline.as_ref().unwrap_or_else(|| {
+                            unreachable!("interpolation requires blend pipeline")
+                        });
+                        pass.set_pipeline(&pipeline.pipeline);
+                    }
+                }
                 pass.set_bind_group(0, bind_group, &[]);
                 pass.draw(0..3, 0..1);
                 pass.set_viewport(

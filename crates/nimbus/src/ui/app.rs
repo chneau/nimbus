@@ -1689,6 +1689,25 @@ impl App {
         }
     }
 
+    pub fn on_generated_presented(&mut self, presented: Instant) {
+        let Some(s) = self.stream.as_mut() else {
+            return;
+        };
+        if s.first_frame.is_none() {
+            s.first_frame = Some(presented);
+            let _ = self.main_tx.send(MainMsg::ShowCursor(false));
+        }
+        s.present_times.push_back(presented);
+        while s
+            .present_times
+            .front()
+            .is_some_and(|t| presented.duration_since(*t) > Duration::from_secs(1))
+        {
+            s.present_times.pop_front();
+        }
+        s.fps = s.present_times.len() as f32;
+    }
+
     pub fn on_android_back(&mut self) {
         if self.key_capture.is_some() {
             self.cancel_key_capture();

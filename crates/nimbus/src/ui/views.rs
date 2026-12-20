@@ -1209,6 +1209,14 @@ impl SettingsUi {
                 &mut self.settings.frame_generation,
                 &frame_gen,
             );
+            if self.settings.frame_generation == FrameGeneration::Flow {
+                ui.label(
+                    RichText::new(
+                        "Block-matching motion extrapolates intermediate frames to the display refresh (for example 60 fps to 90 Hz). Disabled with FSR.",
+                    )
+                    .color(TEXT_DIM),
+                );
+            }
             if self.settings.upscaling == Upscaling::Fsr {
                 ui.label(
                     RichText::new(
