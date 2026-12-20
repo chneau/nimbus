@@ -4,8 +4,8 @@ struct Params {
     plane_layout: u32,
     full_range: u32,
     matrix: u32,
-    _pad0: u32,
-    _pad1: u32,
+    contrast: f32,
+    vibrance: f32,
 };
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -71,7 +71,10 @@ fn to_rgb(y: f32, cb: f32, cr: f32) -> vec3<f32> {
             yy + 1.772 * u,
         );
     }
-    return clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let contrasted = clamp((c - vec3<f32>(0.5)) * p.contrast + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
+    let gray = dot(contrasted, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return clamp(mix(vec3<f32>(gray), contrasted, p.vibrance), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 @fragment

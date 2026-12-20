@@ -22,7 +22,8 @@ struct VideoParams {
     layout: u32,
     full_range: u32,
     matrix: u32,
-    _pad: [u32; 2],
+    contrast: f32,
+    vibrance: f32,
 }
 
 #[repr(C)]
@@ -852,7 +853,8 @@ impl Renderer {
                 layout: 0,
                 full_range: 0,
                 matrix: 1,
-                _pad: [0; 2],
+                contrast: 1.0,
+                vibrance: 1.0,
             },
             fsr: None,
             hdr_source: None,
@@ -1432,7 +1434,8 @@ impl Renderer {
                 Matrix::Bt601 => 0,
                 Matrix::Bt709 => 1,
             },
-            _pad: [0; 2],
+            contrast: self.video_params.contrast,
+            vibrance: self.video_params.vibrance,
         };
         if params != self.video_params {
             self.video_params = params;
@@ -1444,6 +1447,17 @@ impl Renderer {
     pub fn set_sharpness(&mut self, sharpness: f32) {
         if self.video_params.sharpness != sharpness {
             self.video_params.sharpness = sharpness;
+            self.queue
+                .write_buffer(&self.params, 0, bytemuck::bytes_of(&self.video_params));
+        }
+    }
+
+    pub fn set_color(&mut self, contrast: f32, vibrance: f32) {
+        let contrast = contrast.clamp(0.5, 1.5);
+        let vibrance = vibrance.clamp(0.0, 2.0);
+        if self.video_params.contrast != contrast || self.video_params.vibrance != vibrance {
+            self.video_params.contrast = contrast;
+            self.video_params.vibrance = vibrance;
             self.queue
                 .write_buffer(&self.params, 0, bytemuck::bytes_of(&self.video_params));
         }

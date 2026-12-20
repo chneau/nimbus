@@ -370,6 +370,8 @@ pub struct Settings {
     pub max_bitrate_mbps: u32,
     pub present: PresentPref,
     pub sharpness: f32,
+    pub contrast: f32,
+    pub vibrance: f32,
     pub upscaling: Upscaling,
     pub scaling: ScalingMode,
     pub hdr: HdrMode,
@@ -424,6 +426,8 @@ impl Default for Settings {
             } else {
                 0.35
             },
+            contrast: 1.0,
+            vibrance: 1.0,
             upscaling: Upscaling::Off,
             scaling: ScalingMode::Fit,
             hdr: HdrMode::Off,
@@ -521,6 +525,8 @@ impl Settings {
         self.gyro_sensitivity = self.gyro_sensitivity.clamp(0.1, 5.0);
         self.deadzone = self.deadzone.clamp(0.0, 0.5);
         self.sharpness = self.sharpness.clamp(0.0, 1.0);
+        self.contrast = self.contrast.clamp(0.5, 1.5);
+        self.vibrance = self.vibrance.clamp(0.0, 2.0);
         if !UI_SCALES.iter().any(|s| (s - self.ui_scale).abs() < 0.001) {
             self.ui_scale = 1.0;
         }

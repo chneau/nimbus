@@ -442,6 +442,8 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 | Forced presentation FPS | Off (auto) / 24 / 30 / 40 / 60; decode continues, presentation is paced to the target |
 | Upscaling | Off, or FSR1-style EASU + RCAS when the stream is smaller than the display; applies live |
 | Sharpening | contrast-adaptive sharpening strength; RCAS strength when upscaling |
+| Contrast | 50–150% video contrast around mid-gray; applies live |
+| Vivacity | 0–200% video color saturation; applies live, helps offset the grey look of HDR tone-mapped output |
 | Market language | locale used for the catalog/API |
 | Start fullscreen | launch the window fullscreen |
 | Zero-copy DMA-BUF | VA-API → Vulkan NV12 import with explicit producer/consumer fences; off by default on Linux, CPU transfer otherwise |

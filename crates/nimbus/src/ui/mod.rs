@@ -449,6 +449,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         if direct_video {
             if let Some(pic) = app.take_picture() {
                 renderer.set_sharpness(app.settings.sharpness);
+                renderer.set_color(app.settings.contrast, app.settings.vibrance);
                 renderer.set_upscaling(app.settings.upscaling);
                 renderer.set_scaling(app.settings.scaling);
                 renderer.set_hdr(app.settings.hdr);
@@ -581,6 +582,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
             }
         }
         renderer.set_sharpness(app.settings.sharpness);
+        renderer.set_color(app.settings.contrast, app.settings.vibrance);
         renderer.set_upscaling(app.settings.upscaling);
         renderer.set_scaling(app.settings.scaling);
         if !surface_lost && !suspend_pending {

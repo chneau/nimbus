@@ -116,79 +116,8 @@ fn focus_scroll_rect(ui: &Ui, rect: egui::Rect) {
     }
 }
 
-fn mask_scroll_edges<R>(ui: &Ui, output: &egui::scroll_area::ScrollAreaOutput<R>, fill: Color32) {
-    let bottom = ui.max_rect().bottom().max(output.inner_rect.bottom());
-    mask_scroll_edges_at(ui, output, fill, bottom, scroll_bottom_margin(ui));
-}
-
-fn mask_scroll_edges_at<R>(
-    ui: &Ui,
-    output: &egui::scroll_area::ScrollAreaOutput<R>,
-    fill: Color32,
-    bottom: f32,
-    mask: f32,
-) {
-    if ui.ctx().input(|i| i.has_touch_screen()) {
-        return;
-    }
-    let viewport = output.inner_rect;
-    let max_offset = (output.content_size.y - viewport.height()).max(0.0);
-    if max_offset <= 0.0 || viewport.height() <= mask * 2.0 {
-        return;
-    }
-    let offset = output.state.clamped_offset().y;
-    let layer = egui::LayerId::new(egui::Order::Foreground, output.id.with("scroll-mask"));
-    let painter = ui.ctx().layer_painter(layer);
-    if offset > 0.5 {
-        let rect = egui::Rect::from_min_max(
-            viewport.left_top(),
-            egui::pos2(viewport.right(), viewport.top() + mask),
-        );
-        painter.rect_filled(rect, 0.0, fill);
-    }
-    if offset < max_offset - 0.5 {
-        let rect = egui::Rect::from_min_max(
-            egui::pos2(viewport.left(), bottom - mask),
-            egui::pos2(viewport.right(), bottom),
-        );
-        painter.rect_filled(rect, 0.0, fill);
-    }
-}
-
-fn settings_rows_id() -> egui::Id {
-    egui::Id::unique("nimbus_settings_rows")
-}
-
-fn clear_settings_rows(ui: &Ui) {
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(settings_rows_id(), Vec::<egui::Rect>::new()));
-}
-
-fn record_settings_row(ui: &Ui, rect: egui::Rect) {
-    ui.ctx().data_mut(|d| {
-        let mut rows = d
-            .get_temp::<Vec<egui::Rect>>(settings_rows_id())
-            .unwrap_or_default();
-        rows.push(rect);
-        d.insert_temp(settings_rows_id(), rows);
-    });
-}
-
-fn settings_mask(ui: &Ui, bottom: f32, default: f32) -> f32 {
-    let rows = ui.ctx().data(|d| {
-        d.get_temp::<Vec<egui::Rect>>(settings_rows_id())
-            .unwrap_or_default()
-    });
-    let cutoff = bottom - default;
-    rows.iter()
-        .filter(|row| row.top() < cutoff && row.bottom() > cutoff)
-        .map(|row| (bottom - row.top()).min(default * 4.0))
-        .fold(default, f32::max)
-}
-
 fn focus_button(ui: &mut Ui, text: &str) -> egui::Response {
     let resp = ui.button(text);
-    record_settings_row(ui, resp.rect);
     focus_scroll(ui, &resp);
     resp
 }
@@ -199,7 +128,6 @@ fn big_button(ui: &mut Ui, text: &str) -> egui::Response {
             .min_size(vec2(260.0, 48.0))
             .corner_radius(10.0),
     );
-    record_settings_row(ui, resp.rect);
     focus_scroll(ui, &resp);
     if resp.has_focus() {
         paint_focus_ring(ui.painter(), resp.rect, 10.0);
@@ -213,7 +141,7 @@ fn login(app: &mut App, ui: &mut Ui) {
     let mut action_select: Option<String> = None;
     let mut open_url = None;
     let focus_reset = app.request_focus_reset;
-    let login_scroll = egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical()
         .id_salt("login")
         .auto_shrink([false, false])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -381,7 +309,6 @@ fn login(app: &mut App, ui: &mut Ui) {
         }
     });
         });
-    mask_scroll_edges(ui, &login_scroll, BG_SHELL);
     if let Some(url) = open_url {
         let _ = webbrowser::open(&url);
     }
@@ -520,8 +447,7 @@ fn home(app: &mut App, ui: &mut Ui) {
 }
 
 fn section_title(ui: &mut Ui, text: &str) {
-    let title = ui.label(RichText::new(text).size(24.0).strong());
-    record_settings_row(ui, title.rect);
+    ui.label(RichText::new(text).size(24.0).strong());
     ui.add_space(6.0);
 }
 
@@ -542,7 +468,7 @@ fn consoles(app: &mut App, ui: &mut Ui) {
     });
     let mut start = None;
     let scroll = app.ui_scroll;
-    let consoles_scroll = egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical()
         .id_salt("consoles")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -673,7 +599,6 @@ fn consoles(app: &mut App, ui: &mut Ui) {
                 }
             }
         });
-    mask_scroll_edges(ui, &consoles_scroll, BG_SHELL);
     if let Some(t) = start {
         app.start_stream(t);
     }
@@ -827,7 +752,7 @@ fn cloud(app: &mut App, ui: &mut Ui) {
     let mut clear_search = false;
     let mut first = app.request_focus_reset;
     let scroll = app.ui_scroll;
-    let cloud_scroll = egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical()
         .id_salt("cloud")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -872,7 +797,6 @@ fn cloud(app: &mut App, ui: &mut Ui) {
                 }
             }
         });
-    mask_scroll_edges(ui, &cloud_scroll, BG_SHELL);
     if clear_search {
         app.search.clear();
     }
@@ -905,7 +829,7 @@ fn choice_focus<T: PartialEq + Copy>(
     focus_selected: bool,
 ) -> bool {
     let mut changed = false;
-    let response = ui.horizontal_wrapped(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
         ui.painter().text(
             rect.left_center(),
@@ -931,13 +855,12 @@ fn choice_focus<T: PartialEq + Copy>(
             }
         }
     });
-    record_settings_row(ui, response.response.rect);
     changed
 }
 
 fn toggle_focus(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
     let mut changed = false;
-    let response = ui.horizontal(|ui| {
+    ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
         ui.painter().text(
             rect.left_center(),
@@ -958,7 +881,6 @@ fn toggle_focus(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
             changed = true;
         }
     });
-    record_settings_row(ui, response.response.rect);
     changed
 }
 
@@ -989,7 +911,7 @@ fn dropdown<T: PartialEq + Copy>(
         .map_or("—", |(_, text)| *text);
     let width = (ui.available_width() - 250.0).clamp(180.0, 420.0);
     let mut changed = false;
-    let response = ui.horizontal(|ui| {
+    ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
         ui.painter().text(
             rect.left_center(),
@@ -1014,7 +936,6 @@ fn dropdown<T: PartialEq + Copy>(
             });
         focus_scroll(ui, &combo.response);
     });
-    record_settings_row(ui, response.response.rect);
     changed
 }
 
@@ -1052,7 +973,6 @@ fn slider_u32(
         focus_scroll(ui, &slider);
         slider.changed()
     });
-    record_settings_row(ui, response.response.rect);
     response.inner
 }
 
@@ -1310,6 +1230,32 @@ impl SettingsUi {
                 self.settings.sharpness = sharp as f32 / 100.0;
                 self.changed = true;
             }
+            let mut contrast = (self.settings.contrast * 100.0).round() as u32;
+            if slider_u32(
+                ui,
+                "Contrast",
+                &mut contrast,
+                50..=150,
+                5,
+                "%",
+                "Expand or compress video contrast around mid-gray. Applies live.",
+            ) {
+                self.settings.contrast = contrast as f32 / 100.0;
+                self.changed = true;
+            }
+            let mut vibrance = (self.settings.vibrance * 100.0).round() as u32;
+            if slider_u32(
+                ui,
+                "Vivacity",
+                &mut vibrance,
+                0..=200,
+                5,
+                "%",
+                "Video color intensity. Raise it to reduce the grey look of HDR output.",
+            ) {
+                self.settings.vibrance = vibrance as f32 / 100.0;
+                self.changed = true;
+            }
         });
     }
 
@@ -1564,7 +1510,6 @@ impl SettingsUi {
                                 .selected(current)
                                 .min_size(vec2(200.0, 38.0)),
                         );
-                        record_settings_row(ui, r.rect);
                         focus_scroll(ui, &r);
                         if r.clicked() && !current {
                             self.switch_account = Some(entry.id);
@@ -1890,12 +1835,11 @@ fn draw_controller_overview(
 }
 
 fn keys(app: &mut App, ui: &mut Ui) {
-    clear_settings_rows(ui);
     let scroll = app.ui_scroll;
     let mut capture = None;
     let mut reset = false;
     let mut cancel = false;
-    let scroll_area = egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical()
         .id_salt("keys")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -1937,7 +1881,7 @@ fn keys(app: &mut App, ui: &mut Ui) {
                 );
                 for action in KeyAction::ALL {
                     let capture_here = app.key_capture == Some(action);
-                    let response = ui.horizontal(|ui| {
+                    ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
                         ui.painter().text(
                             rect.left_center(),
@@ -1967,7 +1911,6 @@ fn keys(app: &mut App, ui: &mut Ui) {
                             capture = Some(action);
                         }
                     });
-                    record_settings_row(ui, response.response.rect);
                 }
                 ui.horizontal_wrapped(|ui| {
                     if focus_button(ui, "Reset bindings").clicked() {
@@ -1983,14 +1926,6 @@ fn keys(app: &mut App, ui: &mut Ui) {
                 );
             });
         });
-    let bottom = ui.max_rect().bottom().max(scroll_area.inner_rect.bottom());
-    mask_scroll_edges_at(
-        ui,
-        &scroll_area,
-        BG_SHELL,
-        bottom,
-        settings_mask(ui, bottom, scroll_bottom_margin(ui)),
-    );
     if reset {
         app.settings.keybinds.reset();
         app.save_settings();
@@ -2005,7 +1940,6 @@ fn keys(app: &mut App, ui: &mut Ui) {
 }
 
 fn settings(app: &mut App, ui: &mut Ui) {
-    clear_settings_rows(ui);
     let regions: Vec<String> = match &app.cloud {
         Load::Loaded(lib) if lib.regions.len() > 1 => lib.regions.clone(),
         _ => Vec::new(),
@@ -2037,7 +1971,7 @@ fn settings(app: &mut App, ui: &mut Ui) {
         open_release: None,
     };
     let scroll = app.ui_scroll;
-    let settings_scroll = egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical()
         .id_salt("settings")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -2084,17 +2018,6 @@ fn settings(app: &mut App, ui: &mut Ui) {
                 state.account(ui);
             }
         });
-    let bottom = ui
-        .max_rect()
-        .bottom()
-        .max(settings_scroll.inner_rect.bottom());
-    mask_scroll_edges_at(
-        ui,
-        &settings_scroll,
-        BG_SHELL,
-        bottom,
-        settings_mask(ui, bottom, scroll_bottom_margin(ui)),
-    );
     let SettingsUi {
         settings,
         changed,
@@ -2157,7 +2080,6 @@ fn settings(app: &mut App, ui: &mut Ui) {
 }
 
 fn doctor(app: &mut App, ui: &mut Ui) {
-    clear_settings_rows(ui);
     let mut refresh = false;
     let mut action = None;
     let busy_action = app.doctor.busy;
@@ -2166,7 +2088,7 @@ fn doctor(app: &mut App, ui: &mut Ui) {
         _ => None,
     };
     let scroll = app.ui_scroll;
-    let doctor_scroll = egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical()
         .id_salt("doctor")
         .auto_shrink(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -2329,17 +2251,6 @@ fn doctor(app: &mut App, ui: &mut Ui) {
                 ui.label(RichText::new(format!("GPU: {}", app.renderer_info)).color(TEXT_DIM));
             }
         });
-    let bottom = ui
-        .max_rect()
-        .bottom()
-        .max(doctor_scroll.inner_rect.bottom());
-    mask_scroll_edges_at(
-        ui,
-        &doctor_scroll,
-        BG_SHELL,
-        bottom,
-        settings_mask(ui, bottom, scroll_bottom_margin(ui)),
-    );
     if refresh {
         app.refresh_doctor();
     }
@@ -2434,7 +2345,7 @@ fn settings_overlay(app: &mut App, ctx: &egui::Context, screen: egui::Rect) {
             let width = (screen.width() * 0.86).clamp(520.0, 1040.0);
             let height = (screen.height() * 0.84).clamp(420.0, 700.0);
             Frame::new()
-                .fill(Color32::from_rgb(24, 27, 26))
+                .fill(BG_SHELL)
                 .corner_radius(18.0)
                 .inner_margin(Margin::same(20))
                 .show(ui, |ui| {
