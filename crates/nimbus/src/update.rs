@@ -15,6 +15,10 @@ pub const BUILD_COMMIT: &str = match option_env!("NIMBUS_BUILD_COMMIT") {
     Some(value) => value,
     None => "unknown",
 };
+pub const BUILD_DATE: &str = match option_env!("NIMBUS_BUILD_DATE") {
+    Some(value) => value,
+    None => "unknown",
+};
 
 const RELEASES_URL: &str = "https://api.github.com/repos/chneau/nimbus/releases?per_page=30";
 const LINUX_X86_64_ASSET_NAME: &str = "nimbus-linux-x86_64.tar.gz";

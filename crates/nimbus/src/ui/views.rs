@@ -1581,10 +1581,11 @@ impl SettingsUi {
             ui.add_space(8.0);
             ui.label(
                 RichText::new(format!(
-                    "Nimbus {} · build {} · commit {}",
+                    "Nimbus {} · build {} · commit {} · {}",
                     update::VERSION,
                     update::BUILD_TAG,
-                    update::BUILD_COMMIT
+                    update::BUILD_COMMIT,
+                    update::BUILD_DATE
                 ))
                 .color(TEXT_DIM),
             );

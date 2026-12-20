@@ -41,9 +41,19 @@ fn main() {
         .or_else(|| git(&["rev-parse", "--short=12", "HEAD"]))
         .unwrap_or_else(|| "unknown".into());
     let commit: String = commit.chars().take(12).collect();
+    let commit_date = env::var("NIMBUS_RELEASE_DATE")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| git(&["show", "-s", "--format=%cs", "HEAD"]))
+        .unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=NIMBUS_BUILD_TAG={tag}");
     println!("cargo:rustc-env=NIMBUS_BUILD_COMMIT={commit}");
+    println!("cargo:rustc-env=NIMBUS_BUILD_DATE={commit_date}");
     println!("cargo:rerun-if-env-changed=NIMBUS_RELEASE_TAG");
     println!("cargo:rerun-if-env-changed=NIMBUS_RELEASE_COMMIT");
+    println!("cargo:rerun-if-env-changed=NIMBUS_RELEASE_DATE");
     println!("cargo:rerun-if-changed=build.rs");
+    if let Some(head) = git(&["rev-parse", "--git-path", "HEAD"]) {
+        println!("cargo:rerun-if-changed={head}");
+    }
 }
