@@ -1,5 +1,7 @@
+pub mod adaptive;
 #[cfg(target_os = "android")]
 pub mod android_input;
+pub mod audio_in;
 pub mod audio_out;
 pub mod diagnostics;
 pub mod doctor;
@@ -9,6 +11,7 @@ pub mod profiles;
 pub mod render;
 pub mod settings;
 pub mod shared;
+pub mod touch_gamepad;
 pub mod ui;
 pub mod update;
 
@@ -20,19 +23,23 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use winit::application::ApplicationHandler;
+#[cfg(not(target_os = "android"))]
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{
     DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId};
+#[cfg(not(target_os = "android"))]
+use winit::window::Fullscreen;
+use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 use xcloud::protocol::input::{KeyEvent as StreamKeyEvent, MouseEvent};
 use xcloud::stream::{Command, StreamHandle};
 
 use crate::gamepad::Gamepads;
-use crate::settings::{Paths, Settings};
+use crate::settings::{GyroMode, Paths, Settings, TouchpadMode};
 use crate::shared::{AppEvent, MainMsg, MainTx, Shared, UiInput, UiMsg};
+use crate::touch_gamepad::{MenuRequest, Point, TouchLayout, TouchPhase, TouchTracker};
 
 fn set_deck_scale() {
     if !cfg!(target_os = "linux") || std::env::var_os("WINIT_X11_SCALE_FACTOR").is_some() {
@@ -201,6 +208,11 @@ struct Shell {
     touch_origin: egui::Pos2,
     touch_started: Instant,
     touch_tap: bool,
+    touch_pad: TouchTracker,
+    touch_overlay_visible: bool,
+    cfg_pip: Option<bool>,
+    cfg_gyro: Option<(u32, u32)>,
+    cfg_touchpad: Option<u32>,
     mouse_captured: bool,
     mouse_buttons: u8,
     mouse_samples: VecDeque<(Instant, f64, f64)>,
@@ -242,6 +254,108 @@ impl Shell {
         if let Some(handle) = self.game_stream() {
             handle.send(Command::Mouse(vec![event]));
         }
+    }
+
+    fn sync_features(&mut self) {
+        let pip =
+            self.shared.pip_on_leave() && self.shared.is_streaming() && !self.shared.menu_open();
+        if self.cfg_pip != Some(pip) {
+            self.cfg_pip = Some(pip);
+            #[cfg(target_os = "android")]
+            crate::android_pip::set_enabled(pip);
+        }
+        let gyro = (
+            self.shared.gyro_mode(),
+            self.shared.gyro_sensitivity().to_bits(),
+        );
+        if self.cfg_gyro != Some(gyro) {
+            self.cfg_gyro = Some(gyro);
+            self.pads
+                .configure_gyro(GyroMode::from_u32(gyro.0), self.shared.gyro_sensitivity());
+        }
+        let touchpad = self.shared.touchpad_mode();
+        if self.cfg_touchpad != Some(touchpad) {
+            self.cfg_touchpad = Some(touchpad);
+            self.pads
+                .configure_touchpad(TouchpadMode::from_u32(touchpad));
+        }
+    }
+
+    fn touch_active(&self) -> bool {
+        self.shared.touch_gamepad() && self.shared.is_streaming() && !self.shared.menu_open()
+    }
+
+    fn release_touches(&mut self) {
+        let released_id = self.touch_id.take();
+        self.touch_tap = false;
+        if self.touch_pad.active_touches() > 0 {
+            self.touch_pad.clear();
+            self.pads.set_touch_state(None);
+            if let Some(handle) = self.game_stream() {
+                handle.gamepad(0, xcloud::protocol::input::GamepadState::default());
+            }
+        }
+        if let Some(id) = released_id {
+            self.ui(UiMsg::Input(UiInput::Touch {
+                id,
+                pos: self.pointer,
+                phase: egui::TouchPhase::Cancel,
+            }));
+            self.ui(UiMsg::Input(UiInput::PointerButton {
+                pos: self.pointer,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+            }));
+            self.ui(UiMsg::Input(UiInput::PointerGone));
+        }
+        if self.touch_overlay_visible {
+            self.touch_overlay_visible = false;
+            self.ui(UiMsg::TouchOverlay(None));
+        }
+    }
+
+    fn clear_touch_pad(&mut self) {
+        if self.touch_pad.active_touches() > 0 {
+            self.touch_pad.clear();
+            self.pads.set_touch_state(None);
+            if let Some(handle) = self.game_stream() {
+                handle.gamepad(0, xcloud::protocol::input::GamepadState::default());
+            }
+        }
+        if self.touch_overlay_visible {
+            self.touch_overlay_visible = false;
+            self.ui(UiMsg::TouchOverlay(None));
+        }
+    }
+
+    fn flush_touch_pad(&mut self) {
+        let output = self.touch_pad.take_output();
+        self.pads.set_touch_state(Some(output.gamepad));
+        if let Some(request) = output.menu_request {
+            match request {
+                MenuRequest::ToggleOverlay => {
+                    self.touch_pad.clear();
+                    self.pads.set_touch_state(None);
+                    if self.shared.game_input().is_some() {
+                        self.pads.flush(&self.shared, &self.ui_tx);
+                    } else if let Some(handle) = self.game_stream() {
+                        handle.gamepad(0, xcloud::protocol::input::GamepadState::default());
+                    }
+                    self.touch_overlay_visible = false;
+                    self.ui(UiMsg::ToggleMenu);
+                    self.ui(UiMsg::TouchOverlay(None));
+                    return;
+                }
+                MenuRequest::Nexus => self.pads.pulse_nexus(),
+            }
+        }
+        if self.shared.game_input().is_some() {
+            self.pads.flush(&self.shared, &self.ui_tx);
+        }
+        self.touch_overlay_visible = true;
+        self.ui(UiMsg::TouchOverlay(Some(Box::new(
+            self.touch_pad.overlay(),
+        ))));
     }
 
     fn update_mouse_stick(&mut self, now: Instant) {
@@ -555,6 +669,8 @@ impl Shell {
 
 impl ApplicationHandler<AppEvent> for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        crate::android_sensors::set_active(true);
         if self.window.is_some() {
             self.send_resize();
             self.ui(UiMsg::AppResumed);
@@ -572,7 +688,10 @@ impl ApplicationHandler<AppEvent> for Shell {
     }
 
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        crate::android_sensors::set_active(false);
         self.release_mouse();
+        self.release_touches();
         self.shared
             .suspend_pending
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -594,12 +713,17 @@ impl ApplicationHandler<AppEvent> for Shell {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.send_resize(),
             WindowEvent::Focused(focused) => {
                 if !focused {
+                    #[cfg(target_os = "android")]
+                    crate::android_sensors::set_active(false);
                     self.release_mouse();
+                    self.release_touches();
                     self.pads.release_keyboard();
                     if self.shared.game_input().is_some() {
                         self.pads.flush(&self.shared, &self.ui_tx);
                     }
                 } else {
+                    #[cfg(target_os = "android")]
+                    crate::android_sensors::set_active(true);
                     self.ui(UiMsg::AppResumed);
                 }
                 self.ui(UiMsg::Input(UiInput::Focus(focused)));
@@ -678,6 +802,49 @@ impl ApplicationHandler<AppEvent> for Shell {
                     winit::event::TouchPhase::Ended => egui::TouchPhase::End,
                     winit::event::TouchPhase::Cancelled => egui::TouchPhase::Cancel,
                 };
+                let pad_phase = match touch.phase {
+                    winit::event::TouchPhase::Started => TouchPhase::Started,
+                    winit::event::TouchPhase::Moved => TouchPhase::Moved,
+                    winit::event::TouchPhase::Ended => TouchPhase::Ended,
+                    winit::event::TouchPhase::Cancelled => TouchPhase::Cancelled,
+                };
+                let (win_w, win_h) = self
+                    .window
+                    .as_ref()
+                    .map(|w| {
+                        let size = w.inner_size();
+                        (size.width.max(1) as f32, size.height.max(1) as f32)
+                    })
+                    .unwrap_or((1280.0, 800.0));
+                if self.touch_active() {
+                    let aspect = win_w / win_h;
+                    if (self.touch_pad.layout().aspect - aspect).abs() > 0.01 {
+                        let was_active = self.touch_pad.active_touches() > 0;
+                        self.touch_pad.set_layout(TouchLayout::landscape(aspect));
+                        self.pads.set_touch_state(None);
+                        if was_active {
+                            if self.shared.game_input().is_some() {
+                                self.pads.flush(&self.shared, &self.ui_tx);
+                            } else if let Some(handle) = self.game_stream() {
+                                handle.gamepad(0, xcloud::protocol::input::GamepadState::default());
+                            }
+                        }
+                    }
+                    self.touch_pad.set_deadzone(0.0);
+                    let point = Point::from_pixels(
+                        touch.location.x as f32,
+                        touch.location.y as f32,
+                        win_w,
+                        win_h,
+                    );
+                    let consumed = self.touch_pad.touch(touch.id, pad_phase, point);
+                    if consumed {
+                        self.flush_touch_pad();
+                        return;
+                    }
+                } else {
+                    self.clear_touch_pad();
+                }
                 if self.touch_id.is_some_and(|id| id != touch.id) {
                     return;
                 }
@@ -821,6 +988,13 @@ impl ApplicationHandler<AppEvent> for Shell {
                         self.pads.flush(&self.shared, &self.ui_tx);
                     }
                 }
+                MainMsg::EnterPip =>
+                {
+                    #[cfg(target_os = "android")]
+                    if self.shared.is_streaming() {
+                        crate::android_pip::enter();
+                    }
+                }
                 MainMsg::Fatal(message) => {
                     self.error = Some(anyhow::anyhow!(message));
                     event_loop.exit();
@@ -837,6 +1011,33 @@ impl ApplicationHandler<AppEvent> for Shell {
                 || !self.shared.is_streaming())
         {
             self.release_mouse();
+        }
+        self.sync_features();
+        if self.touch_active() {
+            if !self.touch_overlay_visible {
+                self.touch_overlay_visible = true;
+                self.ui(UiMsg::TouchOverlay(Some(Box::new(
+                    self.touch_pad.overlay(),
+                ))));
+            }
+        } else {
+            self.clear_touch_pad();
+        }
+        let (motion_x, motion_y) = self.pads.take_mouse_motion();
+        if (motion_x != 0 || motion_y != 0) && self.shared.game_input().is_some() {
+            let buttons = if self.pads.touchpad_click() {
+                self.mouse_buttons | 1
+            } else {
+                self.mouse_buttons
+            };
+            self.send_mouse(MouseEvent {
+                x: motion_x,
+                y: motion_y,
+                wheel_x: 0,
+                wheel_y: 0,
+                buttons,
+                relative: 0,
+            });
         }
         let now = Instant::now();
         self.update_mouse_stick(now);
@@ -861,6 +1062,7 @@ impl ApplicationHandler<AppEvent> for Shell {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn build_loop() -> Result<EventLoop<AppEvent>> {
     EventLoop::<AppEvent>::with_user_event()
         .build()
@@ -897,6 +1099,7 @@ pub fn android_main(android_app: winit::platform::android::activity::AndroidApp)
     }
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn desktop_main() -> Result<()> {
     set_deck_scale();
     let paths = Paths::new();
@@ -934,6 +1137,11 @@ fn run(event_loop: EventLoop<AppEvent>, paths: Paths, settings: Settings) -> Res
         touch_origin: egui::Pos2::ZERO,
         touch_started: Instant::now(),
         touch_tap: false,
+        touch_pad: TouchTracker::default(),
+        touch_overlay_visible: false,
+        cfg_pip: None,
+        cfg_gyro: None,
+        cfg_touchpad: None,
         mouse_captured: false,
         mouse_buttons: 0,
         mouse_samples: VecDeque::new(),

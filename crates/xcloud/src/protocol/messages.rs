@@ -19,6 +19,10 @@ pub fn control_resolution(alias: &str) -> String {
     json!({ "message": "userRequestedResolutionUpdate", "resolutionAlias": alias }).to_string()
 }
 
+pub fn control_bitrate(bps: u32) -> String {
+    json!({ "message": "rateControlBitrateUpdate", "bitratebps": bps }).to_string()
+}
+
 pub fn message_handshake() -> String {
     json!({
         "type": "Handshake",

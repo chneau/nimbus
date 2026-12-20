@@ -2,6 +2,52 @@ use crate::MediaError;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: u32 = 2;
+pub const FRAME_MS: u32 = 20;
+pub const FRAME_SAMPLES: usize = 960;
+
+pub struct OpusEncoder {
+    inner: opus_pure::OpusEncoder,
+    channels: usize,
+    packet: Vec<u8>,
+}
+
+impl OpusEncoder {
+    pub fn new(channels: u32) -> Result<Self, MediaError> {
+        let channels = usize::try_from(channels)
+            .map_err(|_| MediaError::Init("opus: invalid channel count".into()))?;
+        if channels != 1 && channels != 2 {
+            return Err(MediaError::Init(format!(
+                "opus: unsupported channel count {channels}"
+            )));
+        }
+        let mut inner =
+            opus_pure::OpusEncoder::new(SAMPLE_RATE as i32, channels, opus_pure::Application::Voip)
+                .map_err(|e| MediaError::Init(format!("opus: {e}")))?;
+        inner.bitrate_bps = 64_000;
+        Ok(Self {
+            inner,
+            channels,
+            packet: vec![0u8; opus_pure::MAX_PACKET_BYTES],
+        })
+    }
+
+    pub fn encode(&mut self, pcm: &[f32], out: &mut Vec<u8>) -> Result<(), MediaError> {
+        let expected = FRAME_SAMPLES * self.channels;
+        if pcm.len() < expected {
+            return Err(MediaError::Encode(format!(
+                "opus: expected {expected} samples, got {}",
+                pcm.len()
+            )));
+        }
+        let n = self
+            .inner
+            .encode(&pcm[..expected], FRAME_SAMPLES, &mut self.packet)
+            .map_err(|e| MediaError::Encode(format!("opus: {e}")))?;
+        out.clear();
+        out.extend_from_slice(&self.packet[..n]);
+        Ok(())
+    }
+}
 
 pub struct OpusDecoder {
     inner: opus_decoder::OpusDecoder,

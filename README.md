@@ -60,7 +60,9 @@ release profile for performance measurements.
 
 The APK uses MediaCodec hardware H.264 decode with an OpenH264 fallback, and
 physical controllers through Android's raw input queue with `InputDevice`
-discovery; touch drives the UI. It
+discovery; touch drives the UI and can enable an on-screen gamepad. Android
+also supports controller/phone haptics, gyroscope aim, controller touchpads,
+voice chat (microphone permission), and picture-in-picture while streaming. It
 targets Android 8.0+ arm64. The release APK is debug-signed.
 
 The macOS installer uses `/Applications` when writable, otherwise
@@ -234,12 +236,16 @@ Nimbus in the Performance tab of the quick access menu. xCloud sends 60 fps, and
 a 90 Hz scanout holds each frame for one or two refreshes, which reads as
 constant micro-stutter at 4 ms pipeline latency. The stats overlay shows the
 present interval spread (`present 11-22 ms` on a 90 Hz panel, `16-17 ms` at
-60 Hz).
+60 Hz). Frame generation can blend an intermediate frame but adds GPU work and
+is off by default.
 
 ## Features
 
 * Microsoft sign-in with a **device code + QR code** (scan it from your phone,
   ideal on a Steam Deck), automatic token refresh.
+* **Multiple accounts**: add accounts from Settings, switch between saved
+  Microsoft/Xbox accounts, and keep token, settings and stream profiles
+  separate per XUID.
 * **My consoles**: lists consoles with remote features enabled, sends the Xbox
   `WakeUp` power command before each session so a console in Sleep powers on
   (Energy Saver consoles must be turned on by hand), and streams with Teredo /
@@ -256,14 +262,21 @@ present interval spread (`present 11-22 ms` on a 90 Hz panel, `16-17 ms` at
   combo boxes.
 * In-stream menu (**View + Menu**, or Esc): resume, **Xbox button** (the
   Steam Deck has no usable guide button), settings, save stream profile,
-  stats, fullscreen, request keyframe, disconnect.
+  stats, fullscreen, picture-in-picture (Android), request keyframe, disconnect.
 * Up to **4 controllers** for local co-op, hot-plugged at any time. Each
   controller gets a stable player slot (P1-P4), registers on the stream's
   control channel, and sends its own input state; rumble is routed back to the
   matching player. Android controllers are event driven through a raw input
   hook, with `InputDevice` presence polled at 10 Hz while one is attached and
-  at 2 Hz otherwise; they take the first free player slot, and Android has no
-  rumble backend.
+  at 2 Hz otherwise; they take the first free player slot. Android routes
+  server vibration to the matching controller when available (phone haptics
+  fallback), and exposes an on-screen touch gamepad plus gyro/touchpad
+  remapping to the right stick or mouse.
+* **Adaptive quality**: when enabled, uses stream loss/jitter/RTT to step
+  resolution and bitrate down under congestion and back up when healthy.
+* **Picture features**: Fit/Stretch/Crop/Integer scaling, optional HDR
+  tone-mapped output when the display surface advertises an HDR color space,
+  and experimental blend-based frame generation between decoded frames.
 * Per-console and per-title stream profiles: save resolution, bitrate,
   presentation, forced FPS, audio and playout settings for the current target
   from the in-stream menu; they apply automatically on the next stream.
@@ -282,6 +295,9 @@ present interval spread (`present 11-22 ms` on a 90 Hz panel, `16-17 ms` at
   of decode; useful for a 30 fps target on a 60 fps stream.
 * **Audio delay** setting for manual lip-sync correction, plus the existing
   underrun/overrun counters.
+* **Voice chat**: optional microphone capture encoded as Opus and sent on the
+  stream's audio track when the session negotiates it; Android requests
+  `RECORD_AUDIO` at runtime.
 * F1 stats and diagnostics show the **negotiated H.264 profiles** from the SDP
   answer, decoder backend and queue/present/input latency.
 * Hotkeys: **F1** stats, **F11** fullscreen, **Esc/F10** menu.
@@ -439,6 +455,15 @@ Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and sessio
 | Mouse mode | Right stick (speed-shaped camera movement) or Native mouse reports |
 | Mouse sensitivity | scales right-stick deflection or native mouse movement |
 | Audio buffer | 10–200 ms in 5 ms steps (default 40, 60 on Android), applies next stream; the output callback re-primes to the target after a starvation, missing Opus packets (DTX or loss) are padded from the RTP timestamp delta, and resampling applies when the device differs |
+| Accounts | Settings → Account: add, switch and sign out saved Microsoft/Xbox accounts; tokens, settings and profiles are per account |
+| Scaling | Fit, Stretch, Fill (crop) or Integer scaling; applies live and works with FSR |
+| HDR output | Off or HDR tone-mapped output when the surface supports PQ/HLG/extended sRGB; SDR content is encoded with headroom, not decoded from an HDR stream |
+| Frame generation | Off or experimental 50/50 blend of previous/current frames at the midpoint between decoded frames; disabled with FSR |
+| Adaptive resolution & bitrate | Uses loss/jitter/RTT to change `userRequestedResolutionUpdate` and `rateControlBitrateUpdate` at runtime within the configured bitrate cap |
+| Voice chat microphone | Captures the default microphone, encodes 20 ms Opus frames and writes them to the negotiated audio track; Android asks for microphone permission |
+| On-screen touch gamepad (Android) | Multi-touch overlay with sticks, D-pad, face buttons, shoulders/triggers and menu/view/nexus; touches outside the pad still drive the UI |
+| Gyro aim / Touchpad remap (Android) | Maps gyroscope and controller touchpad to the right stick or mouse; touchpad click maps to right-stick click |
+| Picture-in-picture when leaving (Android) | Enters PiP while streaming when the app is sent to the background, plus a manual in-stream PiP button |
 
 The stats overlay distinguishes presented, stream and target fps. It also
 reports queue, decode, render (with surface wait) and present wait, plus
@@ -451,10 +476,12 @@ Vulkan frame-generation layer such as LSFG-VK sees the 30 unique presents and
 can multiply them to 60/90. Nimbus has its own optional FSR1-style EASU +
 RCAS pass; Gamescope's FSR is not required.
 
-Settings and the account token are stored in the platform config directory
+Settings and accounts are stored in the platform config directory
 (`~/Library/Application Support/dev.nimbus.Nimbus` on macOS,
-`~/.config/nimbus` on Linux). The token file is created with `0600`
-permissions.
+`~/.config/nimbus` on Linux). Tokens live under `accounts/<xuid>/account.json`
+with `0600` permissions, per-account settings and profiles sit next to them, and
+`accounts/index.json` records the active account. A legacy top-level
+`account.json` is migrated automatically.
 
 ## Project layout
 
@@ -463,7 +490,8 @@ crates/xcloud   protocol library (no UI): auth, GSSV API, catalog, WebRTC sessio
                 (str0m driver on a dedicated mio thread), input/control/message
                 channel protocols, ICE/Teredo helpers, mock server example
 crates/media    H.264 decoding (VideoToolbox + zero-copy Metal on Mac, FFmpeg/VA-API
-                on the Deck, Media Foundation/OpenH264 on Windows) and pure-Rust Opus decoding
+                on the Deck, Media Foundation/OpenH264 on Windows) and pure-Rust Opus
+                decoding/encoding
 crates/nimbus   the app: winit window, gilrs controllers, cpal audio, wgpu renderer,
                 egui UI
 packaging/      macOS .app / DMG / release scripts, Linux/Steam Deck Docker build,
@@ -473,7 +501,8 @@ packaging/      macOS .app / DMG / release scripts, Linux/Steam Deck Docker buil
 Threads: **main** (winit events; keyboard + controller state → network
 thread), **gamepads** (blocks on gilrs, wakes main), **ui** (egui + wgpu, app
 state), **xcloud-net** (WebRTC + data channels, woken instantly via
-`mio::Waker`), **video-decode**, **audio**, and two tokio workers for HTTP.
+`mio::Waker`), **video-decode**, **audio**, **audio-in** when voice chat is on,
+and two tokio workers for HTTP.
 
 ```
 mise.toml       toolchains, FFMPEG_DIR, tasks
@@ -499,21 +528,23 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   request may need to be approved from Desktop Mode or after entering the
   administrator password.
 * Settings → About & updates shows the build tag and commit. Manual checks read the latest `vMAJOR.MINOR.PATCH` GitHub release, verify `SHA256SUMS`, and only replace the current install after explicit confirmation; the running stream is never restarted. Linux/Steam Deck replaces `~/Applications/nimbus`; Windows replaces the running `nimbus.exe`. Arriving builds take effect at the next launch. Release notes open in the browser.
-* Not implemented yet: voice chat (microphone), an on-screen touch gamepad,
-  multiple accounts, HDR, adaptive live bitrate/resolution changes, and native
-  gyro/touchpad remapping.
-  Adaptive bitrate would require WebRTC renegotiation because xCloud has no
-  live bitrate command; HDR is not advertised in the SDP/device capabilities.
-  Gyro and touchpads are exposed through Steam Input, not gilrs.
-* Rumble is unavailable on Android. On macOS it uses gilrs force feedback when
-  the controller exposes it. Controllers are read through IOKit HID (Mac) /
+* Not implemented yet: true HDR/10-bit stream decoding (xCloud SDR H.264 is
+  expanded to an HDR surface instead), Apple MetalFX/ML super-resolution,
+  motion-compensated frame generation, native gyro/touchpad passthrough (both
+  are remapped client-side), and desktop picture-in-picture.
+  Voice chat depends on the remote session accepting client Opus audio; no
+  SDP renegotiation path is used yet.
+* Rumble on Android uses the matching controller vibrator when available and
+  falls back to phone haptics; on macOS it uses gilrs force feedback when the
+  controller exposes it. Controllers are read through IOKit HID (Mac) /
   evdev with the SDL GameControllerDB (Deck) / Android raw gamepad input events
   with `InputDevice` key and axis codes (Android), covering Xbox, DualShock 4,
   DualSense and Switch Pro.
 * The Settings screen shows an active `NIMBUS_PLAYOUT_MS` override. Advanced
   options are grouped separately; zero-copy and start-fullscreen are next-stream
-  / next-launch settings, while playout, presentation, forced FPS, upscaling
-  and sharpening apply live.
+  / next-launch settings, while playout, presentation, forced FPS, upscaling,
+  sharpening, scaling, HDR output, frame generation and touch/gyro options apply
+  live.
 * Windows uses Media Foundation H.264 decode in low-latency mode with
   D3D11/DXVA hardware acceleration when available, falling back to Media
   Foundation software decode and then bundled OpenH264 CPU decode. Its Low
@@ -535,6 +566,7 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   reference buffer fills (up to ~4 frames, ~67 ms at 1080p60), so switching
   needs a patched low-latency output path and validation on real Deck hardware.
 * Possible next steps: validate the zero-copy VA-API → Vulkan path on Deck
-  hardware, HDR, Flatpak packaging.
+  hardware, Apple MetalFX/ML super-resolution, true HDR stream support,
+  Flatpak packaging.
 
 Not affiliated with Microsoft. Xbox is a trademark of Microsoft Corporation.

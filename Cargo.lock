@@ -2173,6 +2173,7 @@ dependencies = [
  "jni",
  "libc",
  "ndk-context",
+ "ndk-sys",
  "nimbus-media",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
@@ -2212,6 +2213,7 @@ dependencies = [
  "objc2-video-toolbox",
  "openh264",
  "opus-decoder",
+ "opus-pure",
  "thiserror 2.0.21",
  "tracing",
  "windows",
@@ -2806,6 +2808,12 @@ checksum = "15ae32c275dabb0cd2c863460bf349e9abc3568ba2abf0f9eb7b7d2edeeed07e"
 dependencies = [
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "opus-pure"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5698f600b1e6ade6b0122e8de6f94c30cb2d15cd74df2e0e34ebaeca3c6ba7f7"
 
 [[package]]
 name = "orbclient"

@@ -12,10 +12,53 @@ use egui::{Event, FocusDirection, Key, Modifiers, MouseWheelSource, TouchPhase};
 use self::app::{App, Screen};
 use crate::pipeline::DecodedPicture;
 use crate::render::Renderer;
-use crate::settings::{Paths, Settings};
+use crate::settings::{FrameGeneration, Paths, Settings};
 use crate::shared::{MainMsg, MainTx, NavAction, Shared, UiInput, UiMsg};
 
 const MENU_REPAINT: Duration = Duration::from_millis(500);
+const VIDEO_RTP_HZ: f32 = 90_000.0;
+
+fn interpolation_delay(
+    stream_fps: f32,
+    pic: &DecodedPicture,
+    last: Option<(u32, Instant)>,
+) -> Option<Duration> {
+    let (last_timestamp, last_decoded) = last?;
+    let rtp_delta = pic.rtp_timestamp.wrapping_sub(last_timestamp) as i32;
+    if rtp_delta > 0 {
+        let interval = rtp_delta as f32 / VIDEO_RTP_HZ;
+        if (0.002..=0.1).contains(&interval) {
+            return Some(Duration::from_secs_f32(interval * 0.5));
+        }
+    }
+    let elapsed = pic.decoded.saturating_duration_since(last_decoded);
+    if elapsed >= Duration::from_millis(2) && elapsed <= Duration::from_millis(100) {
+        return Some(elapsed / 2);
+    }
+    if elapsed <= Duration::from_millis(250)
+        && stream_fps.is_finite()
+        && (10.0..=240.0).contains(&stream_fps)
+    {
+        return Some(Duration::from_secs_f32(0.5 / stream_fps));
+    }
+    None
+}
+
+fn schedule_blend(
+    enabled: bool,
+    renderer: &Renderer,
+    stream_fps: f32,
+    pic: &DecodedPicture,
+    last: &mut Option<(u32, Instant)>,
+    presented_at: Instant,
+) -> Option<Instant> {
+    let delay = interpolation_delay(stream_fps, pic, *last);
+    *last = Some((pic.rtp_timestamp, pic.decoded));
+    if !enabled || !renderer.can_interpolate() {
+        return None;
+    }
+    Some(presented_at + delay?)
+}
 
 pub struct UiInit {
     pub instance: wgpu::Instance,
@@ -171,6 +214,8 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
     let mut pending_pic: Option<DecodedPicture> = None;
     let mut text_input_active = false;
     let mut present_pref = app.settings.present;
+    let mut blend_at: Option<Instant> = None;
+    let mut last_decoded: Option<(u32, Instant)> = None;
     let mut last_stall_paint = Instant::now();
     let mut last_loop = Instant::now();
     let mut last_slow_log = Instant::now();
@@ -295,6 +340,10 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                     app.gamepads = g;
                     woke = true;
                 }
+                UiMsg::TouchOverlay(overlay) => {
+                    app.touch_overlay = overlay.map(|overlay| *overlay);
+                    woke = true;
+                }
                 UiMsg::KeyCaptured(name) => {
                     app.apply_key_capture(name);
                     woke = true;
@@ -343,6 +392,25 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         }
 
         let paused_for_menu = app.stream.as_ref().is_some_and(|s| s.menu_open);
+        let streaming = app.is_streaming();
+        let blend_enabled = app.settings.frame_generation == FrameGeneration::Blend;
+        if let Some(at) = blend_at
+            && (!streaming || paused_for_menu || !blend_enabled)
+        {
+            if next_repaint == Some(at) {
+                next_repaint = None;
+            }
+            blend_at = None;
+        }
+        if let Some(at) = blend_at
+            && Instant::now() >= at
+            && !renderer.can_interpolate()
+        {
+            if next_repaint == Some(at) {
+                next_repaint = None;
+            }
+            blend_at = None;
+        }
         let stalled = !paused_for_menu && app.video_stalled(Duration::from_millis(250));
         let stall_due = stalled && last_stall_paint.elapsed() >= Duration::from_millis(250);
         if stall_due {
@@ -369,6 +437,7 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
             && deferred.is_empty()
             && navs.is_empty()
             && !app.settings.show_stats
+            && !app.settings.touch_gamepad
             && app.toast.is_none()
             && app.stream.as_ref().is_some_and(|s| {
                 !s.menu_open
@@ -381,17 +450,32 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
             if let Some(pic) = app.take_picture() {
                 renderer.set_sharpness(app.settings.sharpness);
                 renderer.set_upscaling(app.settings.upscaling);
+                renderer.set_scaling(app.settings.scaling);
+                renderer.set_hdr(app.settings.hdr);
+                renderer.set_frame_generation(app.settings.frame_generation);
                 renderer.upload(&pic.frame, app.settings.sharpness);
+                blend_at = None;
                 if let Some(info) = renderer.render_video_only(true) {
-                    app.on_presented(
+                    let presented_at = info.presented_at;
+                    app.on_presented(&pic, info.surface_wait_ms, info.submitted_at, presented_at);
+                    blend_at = schedule_blend(
+                        blend_enabled,
+                        &renderer,
+                        app.stream.as_ref().map_or(0.0, |s| s.decode.stream_fps),
                         &pic,
-                        info.surface_wait_ms,
-                        info.submitted_at,
-                        info.presented_at,
+                        &mut last_decoded,
+                        presented_at,
                     );
                 }
+            } else if let Some(at) = blend_at
+                && Instant::now() >= at
+            {
+                if renderer.can_interpolate() {
+                    let _ = renderer.render_video_only_interpolated(true);
+                }
+                blend_at = None;
             }
-            next_repaint = None;
+            next_repaint = blend_at;
             continue;
         }
 
@@ -479,39 +563,69 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
         if focus_moved || navs_pending || keyboard_focus || !deferred.is_empty() {
             next_repaint = Some(Instant::now());
         }
+        if let Some((_, at)) = &screenshot {
+            timeout_hint(&mut next_repaint, *at);
+        }
 
+        renderer.set_frame_generation(app.settings.frame_generation);
+        if app.settings.frame_generation != FrameGeneration::Blend {
+            blend_at = None;
+        }
         if !surface_lost && !menu_open {
             if let Some(pic) = app.take_picture() {
                 renderer.upload(&pic.frame, app.settings.sharpness);
                 pending_pic = Some(pic);
+                blend_at = None;
             } else if !app.is_streaming() && renderer.has_video() {
                 renderer.clear_video();
             }
         }
         renderer.set_sharpness(app.settings.sharpness);
         renderer.set_upscaling(app.settings.upscaling);
+        renderer.set_scaling(app.settings.scaling);
+        if !surface_lost && !suspend_pending {
+            renderer.set_hdr(app.settings.hdr);
+        }
 
         let ppp = output.pixels_per_point;
         let draw_video = app.is_streaming();
+        let blend_due = pending_pic.is_none()
+            && blend_at.is_some_and(|t| Instant::now() >= t)
+            && renderer.can_interpolate();
         let mut render_ms = 0.0;
         let mut surface_wait_ms = 0.0;
         if !surface_lost && !suspend_pending {
             let render_start = Instant::now();
-            let render_info = renderer.render(draw_video, &ctx, output, ppp);
+            let render_info = if blend_due {
+                renderer.render_interpolated(draw_video, &ctx, output, ppp)
+            } else {
+                renderer.render(draw_video, &ctx, output, ppp)
+            };
             render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
             surface_wait_ms = render_info.as_ref().map_or(0.0, |i| i.surface_wait_ms);
             if let Some(info) = render_info
                 && let Some(pic) = pending_pic.take()
             {
-                app.on_presented(
+                let presented_at = info.presented_at;
+                app.on_presented(&pic, info.surface_wait_ms, info.submitted_at, presented_at);
+                blend_at = schedule_blend(
+                    app.settings.frame_generation == FrameGeneration::Blend,
+                    &renderer,
+                    app.stream.as_ref().map_or(0.0, |s| s.decode.stream_fps),
                     &pic,
-                    info.surface_wait_ms,
-                    info.submitted_at,
-                    info.presented_at,
+                    &mut last_decoded,
+                    presented_at,
                 );
+            }
+            if blend_due {
+                blend_at = None;
             }
         } else {
             renderer.apply_egui_textures(&mut output.textures_delta);
+            blend_at = None;
+        }
+        if let Some(at) = blend_at {
+            timeout_hint(&mut next_repaint, at);
         }
         if last_slow_log.elapsed() >= Duration::from_secs(1) {
             if loop_gap_ms >= 100.0 && !menu_open && app.stream.is_some() {

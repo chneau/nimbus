@@ -10,6 +10,7 @@ use crossbeam_channel::{RecvTimeoutError, Sender};
 
 pub use session::{CodecPreference, SessionProgress, StreamConfig, StreamSession, start_stream};
 
+use crate::device_info::Resolution;
 use crate::protocol::input::{FrameMetadata, GamepadState, KeyEvent, MouseEvent, Vibration};
 use crate::protocol::messages::Dialog;
 
@@ -79,7 +80,10 @@ pub enum Command {
     FrameMetadata(FrameMetadata),
     Keys(Vec<KeyEvent>),
     Mouse(Vec<MouseEvent>),
+    MicAudio(Vec<u8>),
     RequestKeyframe,
+    SetResolution(Resolution),
+    SetBitrate(u32),
     SetPlayout(u32),
     DialogResult {
         transaction_id: String,
@@ -281,6 +285,18 @@ impl StreamHandle {
 
     pub fn gamepad_at(&self, index: u8, state: GamepadState, at: Instant) {
         self.send(Command::GamepadAt { index, state, at });
+    }
+
+    pub fn set_resolution(&self, resolution: Resolution) {
+        self.send(Command::SetResolution(resolution));
+    }
+
+    pub fn set_bitrate(&self, bps: u32) {
+        self.send(Command::SetBitrate(bps));
+    }
+
+    pub fn send_mic_audio(&self, data: Vec<u8>) {
+        self.send(Command::MicAudio(data));
     }
 
     pub fn epoch(&self) -> Instant {

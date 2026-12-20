@@ -5,6 +5,7 @@ use winit::event_loop::EventLoopProxy;
 use xcloud::stream::StreamHandle;
 
 use crate::gamepad::PadEvent;
+use crate::touch_gamepad::TouchOverlay;
 
 #[derive(Debug)]
 pub enum UiMsg {
@@ -34,6 +35,7 @@ pub enum UiMsg {
     ToggleStats,
     AppResumed,
     Gamepads(Vec<(u8, String)>),
+    TouchOverlay(Option<Box<TouchOverlay>>),
     KeyCaptured(String),
     KeyCaptureCancelled,
     Quit,
@@ -86,6 +88,7 @@ pub enum MainMsg {
     TextInput(bool),
     ShowCursor(bool),
     PressNexus,
+    EnterPip,
     Fatal(String),
     Quit,
 }
@@ -115,6 +118,12 @@ pub struct Shared {
     key_capture: AtomicBool,
     mouse_mode: AtomicU32,
     mouse_sensitivity_bits: AtomicU32,
+    touch_gamepad: AtomicBool,
+    pip_on_leave: AtomicBool,
+    gyro_mode: AtomicU32,
+    gyro_sensitivity_bits: AtomicU32,
+    touchpad_mode: AtomicU32,
+    voice_chat: AtomicBool,
 }
 
 impl Shared {
@@ -130,6 +139,12 @@ impl Shared {
             key_capture: AtomicBool::new(false),
             mouse_mode: AtomicU32::new(0),
             mouse_sensitivity_bits: AtomicU32::new(1.0f32.to_bits()),
+            touch_gamepad: AtomicBool::new(false),
+            pip_on_leave: AtomicBool::new(false),
+            gyro_mode: AtomicU32::new(0),
+            gyro_sensitivity_bits: AtomicU32::new(1.0f32.to_bits()),
+            touchpad_mode: AtomicU32::new(0),
+            voice_chat: AtomicBool::new(false),
         }
     }
 
@@ -171,6 +186,50 @@ impl Shared {
 
     pub fn mouse_mode(&self) -> u32 {
         self.mouse_mode.load(Ordering::Relaxed)
+    }
+
+    pub fn touch_gamepad(&self) -> bool {
+        self.touch_gamepad.load(Ordering::Relaxed)
+    }
+
+    pub fn pip_on_leave(&self) -> bool {
+        self.pip_on_leave.load(Ordering::Relaxed)
+    }
+
+    pub fn gyro_mode(&self) -> u32 {
+        self.gyro_mode.load(Ordering::Relaxed)
+    }
+
+    pub fn gyro_sensitivity(&self) -> f32 {
+        f32::from_bits(self.gyro_sensitivity_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn touchpad_mode(&self) -> u32 {
+        self.touchpad_mode.load(Ordering::Relaxed)
+    }
+
+    pub fn voice_chat(&self) -> bool {
+        self.voice_chat.load(Ordering::Relaxed)
+    }
+
+    pub fn set_features(
+        &self,
+        touch_gamepad: bool,
+        pip_on_leave: bool,
+        gyro_mode: u32,
+        gyro_sensitivity: f32,
+        touchpad_mode: u32,
+        voice_chat: bool,
+    ) {
+        self.touch_gamepad.store(touch_gamepad, Ordering::Relaxed);
+        self.pip_on_leave.store(pip_on_leave, Ordering::Relaxed);
+        self.gyro_mode.store(gyro_mode, Ordering::Relaxed);
+        self.gyro_sensitivity_bits.store(
+            gyro_sensitivity.clamp(0.1, 5.0).to_bits(),
+            Ordering::Relaxed,
+        );
+        self.touchpad_mode.store(touchpad_mode, Ordering::Relaxed);
+        self.voice_chat.store(voice_chat, Ordering::Relaxed);
     }
 
     pub fn set_keyboard_mouse(&self, enabled: bool, native: bool, mode: u32, sensitivity: f32) {

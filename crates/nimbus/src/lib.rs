@@ -1,12 +1,15 @@
 #![cfg(target_os = "android")]
 
+mod android_mic;
+mod android_pip;
+mod android_sensors;
 #[path = "app.rs"]
 mod app;
 #[cfg(target_os = "android")]
 pub use app::android_input;
 pub use app::{
-    audio_out, diagnostics, doctor, gamepad, pipeline, profiles, render, settings, shared, ui,
-    update,
+    adaptive, audio_in, audio_out, diagnostics, doctor, gamepad, pipeline, profiles, render,
+    settings, shared, touch_gamepad, ui, update,
 };
 
 #[cfg(target_os = "android")]
@@ -62,10 +65,17 @@ pub(crate) fn init_sustained_performance(app: &winit::platform::android::activit
 
 #[cfg(target_os = "android")]
 static DISPLAY_HZ_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(target_os = "android")]
+static DISPLAY_ROTATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 #[cfg(target_os = "android")]
 pub(crate) fn display_hz() -> f32 {
     f32::from_bits(DISPLAY_HZ_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn display_rotation() -> u32 {
+    DISPLAY_ROTATION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 #[cfg(target_os = "android")]
@@ -74,7 +84,7 @@ pub(crate) fn init_display(app: &winit::platform::android::activity::AndroidApp)
     use jni::{JavaVM, jni_sig, jni_str};
 
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
-    let result = vm.attach_current_thread(|env| -> jni::errors::Result<f32> {
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<(f32, u32)> {
         let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
         let window_manager = env
             .call_method(
@@ -100,15 +110,24 @@ pub(crate) fn init_display(app: &winit::platform::android::activity::AndroidApp)
                 &[],
             )?
             .l()?;
-        env.call_method(&mode, jni_str!("getRefreshRate"), jni_sig!("()F"), &[])?
-            .f()
+        let hz = env
+            .call_method(&mode, jni_str!("getRefreshRate"), jni_sig!("()F"), &[])?
+            .f()?;
+        let rotation = env
+            .call_method(&display, jni_str!("getRotation"), jni_sig!("()I"), &[])
+            .ok()
+            .and_then(|value| value.i().ok())
+            .unwrap_or(0);
+        Ok((hz, u32::try_from(rotation).unwrap_or(0)))
     });
     match result {
-        Ok(hz) if hz > 0.0 => {
-            DISPLAY_HZ_BITS.store(hz.to_bits(), std::sync::atomic::Ordering::Relaxed);
-            tracing::info!(hz, "display refresh rate");
+        Ok((hz, rotation)) => {
+            if hz > 0.0 {
+                DISPLAY_HZ_BITS.store(hz.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                tracing::info!(hz, "display refresh rate");
+            }
+            DISPLAY_ROTATION.store(rotation % 4, std::sync::atomic::Ordering::Relaxed);
         }
-        Ok(_) => {}
         Err(error) => tracing::warn!("display refresh rate unavailable: {error}"),
     }
 }
@@ -116,5 +135,8 @@ pub(crate) fn init_display(app: &winit::platform::android::activity::AndroidApp)
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    android_mic::init(&app);
+    android_pip::init(&app);
+    android_sensors::start();
     app::android_main(app);
 }

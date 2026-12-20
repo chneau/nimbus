@@ -6,15 +6,18 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use parking_lot::Mutex;
-use xcloud::account::Account;
+use xcloud::account::{Account, AccountStore, AccountSummary};
 use xcloud::api::{Console, GssvApi, SessionInfo, StreamKind};
 use xcloud::auth::{Auth, DeviceCode, Offering};
 use xcloud::protocol::input::FrameMetadata;
 use xcloud::protocol::messages::Dialog;
 use xcloud::stream::{
-    Command, NetworkStats, SessionProgress, StreamConfig, StreamEvent, StreamSession, StreamSinks,
+    Command, NetworkStats, SessionProgress, StreamConfig, StreamEvent, StreamHandle, StreamSession,
+    StreamSinks,
 };
 
+use crate::adaptive::{AdaptiveQuality, base_bitrate};
+use crate::audio_in::AudioIn;
 use crate::doctor;
 use crate::gamepad::Gamepads;
 use crate::pipeline::{
@@ -23,10 +26,30 @@ use crate::pipeline::{
 use crate::profiles::{ProfileStore, StreamProfile};
 use crate::settings::{KeyAction, Paths, Settings};
 use crate::shared::{MainMsg, MainTx, NavAction, Shared};
+use crate::touch_gamepad::TouchOverlay;
 use crate::ui::images::Images;
 use crate::update::{self, Release, UpdateState};
 
 const VIDEO_QUEUE_CAPACITY: usize = 8;
+
+fn adaptive_cap_bps(settings: &Settings) -> Option<u32> {
+    (settings.max_bitrate_mbps > 0)
+        .then_some(settings.max_bitrate_mbps * 1_000_000)
+        .or_else(|| {
+            settings
+                .resolution
+                .default_max_kbps()
+                .map(|kbps| kbps * 1000)
+        })
+}
+
+fn start_microphone(handle: StreamHandle) -> Result<AudioIn, String> {
+    #[cfg(target_os = "android")]
+    if !crate::android_mic::ensure_mic_permission() {
+        return Err("Allow microphone access, then enable voice chat again or reconnect.".into());
+    }
+    AudioIn::start(handle).map_err(|error| error.to_string())
+}
 
 pub enum Load<T> {
     NotLoaded,
@@ -130,10 +153,16 @@ pub enum Screen {
     Streaming,
 }
 
+pub struct LoggedInAccount {
+    pub account: Arc<Account>,
+    pub id: String,
+    pub gamertag: Option<String>,
+}
+
 pub enum Backend {
     DeviceCode(u64, Result<DeviceCode, String>),
-    LoggedIn(u64, Result<Arc<Account>, String>),
-    Profile(u64, Result<String, String>),
+    LoggedIn(u64, Result<LoggedInAccount, String>),
+    Profile(u64, Result<(String, Option<String>), String>),
     Consoles(u64, Result<(String, Vec<Console>), String>),
     Cloud(u64, Result<Option<CloudLibrary>, String>),
     StreamProgress(u64, SessionProgress),
@@ -268,22 +297,32 @@ pub struct ActiveStream {
     pub title_info: Option<String>,
     pub profile_key: Option<String>,
     pub h264_profiles: Vec<(u8, u32)>,
+    adaptive: AdaptiveQuality,
+    mic: Option<AudioIn>,
+    mic_retry_at: Instant,
 }
 
 pub struct App {
     pub rt: tokio::runtime::Runtime,
     http: reqwest::Client,
+    auth: Auth,
+    account_store: AccountStore,
     pub paths: Paths,
     pub settings: Settings,
+    global_settings: Settings,
     pub profiles: ProfileStore,
     settings_before_profile: Option<Settings>,
+    adaptive_enabled: bool,
     pub shared: Arc<Shared>,
     pub main_tx: MainTx,
     backend_tx: Sender<Backend>,
     backend_rx: Receiver<Backend>,
     pub frame_notify: Sender<()>,
     pub account: Option<Arc<Account>>,
+    pub account_id: Option<String>,
+    pub accounts: Vec<AccountSummary>,
     pub gamertag: Option<String>,
+    pub login_from_home: bool,
     pub screen: Screen,
     pub tab: Tab,
     pub consoles: Load<Vec<Console>>,
@@ -320,6 +359,7 @@ pub struct App {
     pub ui_scroll: egui::Vec2,
     pub key_capture: Option<KeyAction>,
     pub controller_tex: Option<egui::TextureHandle>,
+    pub touch_overlay: Option<TouchOverlay>,
 }
 
 impl App {
@@ -349,6 +389,18 @@ impl App {
             settings.mouse_mode as u32,
             settings.mouse_sensitivity,
         );
+        shared.set_features(
+            settings.touch_gamepad,
+            settings.pip_on_leave,
+            settings.gyro as u32,
+            settings.gyro_sensitivity,
+            settings.touchpad as u32,
+            settings.voice_chat,
+        );
+        let auth = Auth::new(http.clone());
+        let account_store = AccountStore::new(paths.accounts_dir());
+        let adaptive_enabled = settings.adaptive_resolution;
+        let global_settings = settings.clone();
         let profiles = ProfileStore::load(&paths.profiles());
         let (backend_tx, backend_rx) = unbounded();
         let images = Images::new(
@@ -360,17 +412,24 @@ impl App {
         let mut app = Self {
             rt,
             http,
+            auth,
+            account_store,
             paths,
             settings,
+            global_settings,
             profiles,
             settings_before_profile: None,
+            adaptive_enabled,
             shared,
             main_tx,
             backend_tx,
             backend_rx,
             frame_notify,
             account: None,
+            account_id: None,
+            accounts: Vec::new(),
             gamertag: None,
+            login_from_home: false,
             screen: Screen::Startup,
             tab: Tab::Consoles,
             consoles: Load::NotLoaded,
@@ -411,6 +470,7 @@ impl App {
             ui_scroll: egui::Vec2::ZERO,
             key_capture: None,
             controller_tex: None,
+            touch_overlay: None,
         };
         app.tab = match std::env::var("NIMBUS_TAB").as_deref() {
             Ok("cloud") => Tab::Cloud,
@@ -451,15 +511,42 @@ impl App {
             self.refresh_all();
             return;
         }
-        let auth = Auth::new(self.http.clone());
-        match Account::load(auth, &self.paths.account()) {
-            Some(acc) => {
-                self.account = Some(Arc::new(acc));
+        self.accounts = self.account_store.list();
+        if let Some((id, acc)) = self.account_store.load_active(&self.auth) {
+            self.activate_account(id, Arc::new(acc), None);
+            self.screen = Screen::Home;
+            self.refresh_all();
+            return;
+        }
+        if let Some((id, acc)) = self
+            .account_store
+            .migrate_legacy(&self.auth, &self.paths.legacy_account())
+        {
+            self.accounts = self.account_store.list();
+            self.activate_account(id, Arc::new(acc), None);
+            self.screen = Screen::Home;
+            self.refresh_all();
+            return;
+        }
+        if let Some(acc) = Account::load(self.auth.clone(), &self.paths.legacy_account()) {
+            self.account = Some(Arc::new(acc));
+            self.screen = Screen::Home;
+            self.refresh_all();
+            return;
+        }
+        if self.accounts.len() == 1 {
+            let id = self.accounts[0].id.clone();
+            if let Some(acc) = self.account_store.load(&self.auth, &id) {
+                if let Err(error) = self.account_store.set_active(Some(&id)) {
+                    tracing::warn!(%error, "cannot save active account");
+                }
+                self.activate_account(id, Arc::new(acc), None);
                 self.screen = Screen::Home;
                 self.refresh_all();
+                return;
             }
-            None => self.screen = Screen::Login(LoginState::Idle),
         }
+        self.screen = Screen::Login(LoginState::Idle);
     }
 
     pub fn begin_login(&mut self) {
@@ -467,11 +554,13 @@ impl App {
         self.next_login_epoch = self.next_login_epoch.wrapping_add(1);
         self.login_epoch = self.next_login_epoch;
         let epoch = self.login_epoch;
+        self.login_from_home = self.account.is_some();
         self.screen = Screen::Login(LoginState::Requesting);
-        let auth = Auth::new(self.http.clone());
+        self.request_focus_reset = true;
+        let auth = self.auth.clone();
+        let store = self.account_store.clone();
         let tx = self.backend_tx.clone();
         let waker = self.images.waker();
-        let path = self.paths.account();
         self.login_task = Some(self.rt.spawn(async move {
             let code = match auth.start_device_code().await {
                 Ok(c) => c,
@@ -486,10 +575,26 @@ impl App {
             let _ = waker.try_send(());
             let result = async {
                 let token = auth.device_code_login(&code).await?;
-                let acc = Account::from_login(auth.clone(), Some(&path), token)?;
+                let mut acc = Account::from_login(auth.clone(), None, token)?;
+                let web = acc.web_xsts().await?;
+                let stored = acc.stored().await;
+                let id = stored
+                    .account_id()
+                    .ok_or_else(|| {
+                        xcloud::Error::Auth(
+                            "This Microsoft account has no Xbox profile yet. Sign in once on xbox.com to create one."
+                                .into(),
+                        )
+                    })?
+                    .to_owned();
+                acc.bind(store.token_path(&id));
                 acc.persist().await?;
-                acc.web_xsts().await?;
-                Ok::<_, xcloud::Error>(Arc::new(acc))
+                let gamertag = web.gamertag.or(stored.gamertag);
+                Ok::<_, xcloud::Error>(LoggedInAccount {
+                    account: Arc::new(acc),
+                    id,
+                    gamertag,
+                })
             }
             .await;
             let _ = tx.send(Backend::LoggedIn(
@@ -501,6 +606,20 @@ impl App {
             ));
             let _ = waker.try_send(());
         }));
+    }
+
+    pub fn begin_add_account(&mut self) {
+        if let Some(s) = self.stream.take() {
+            self.stop_active_stream(s);
+            let _ = self.main_tx.send(MainMsg::ShowCursor(true));
+            let _ = self.main_tx.send(MainMsg::SetFullscreen(false));
+            self.touch_overlay = None;
+        }
+        self.recovery = None;
+        self.reauth_target = None;
+        self.backend_epoch = self.backend_epoch.wrapping_add(1);
+        self.request_focus_reset = true;
+        self.begin_login();
     }
 
     fn cancel_login_task(&mut self) {
@@ -515,8 +634,161 @@ impl App {
         self.login_epoch = self.next_login_epoch;
         if matches!(self.screen, Screen::Login(_)) {
             self.reauth_target = None;
-            self.screen = Screen::Login(LoginState::Idle);
+            if self.login_from_home && self.account.is_some() {
+                self.login_from_home = false;
+                self.screen = Screen::Home;
+            } else {
+                self.login_from_home = false;
+                self.screen = Screen::Login(LoginState::Idle);
+            }
+            self.request_focus_reset = true;
         }
+    }
+
+    fn load_account_profiles(&self, id: &str) -> ProfileStore {
+        let path = self.paths.account_profiles(id);
+        if path.exists() {
+            return ProfileStore::load(&path);
+        }
+        let legacy = self.paths.default_profiles();
+        if legacy.exists() {
+            let store = ProfileStore::load(&legacy);
+            if !store.is_empty() {
+                match store.save(&path) {
+                    Ok(()) => {
+                        if let Err(error) = std::fs::remove_file(&legacy)
+                            && error.kind() != std::io::ErrorKind::NotFound
+                        {
+                            tracing::warn!(
+                                path = %legacy.display(),
+                                %error,
+                                "cannot remove legacy stream profiles"
+                            );
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, "cannot migrate stream profiles"),
+                }
+                return store;
+            }
+        }
+        ProfileStore::default()
+    }
+
+    fn sync_shared_settings(&self) {
+        self.shared.set_deadzone(self.settings.deadzone);
+        self.shared.set_present_fps(self.settings.present_fps);
+        self.shared.set_keyboard_mouse(
+            self.settings.keyboard_mouse,
+            self.settings.keyboard_native,
+            self.settings.mouse_mode as u32,
+            self.settings.mouse_sensitivity,
+        );
+        self.shared.set_features(
+            self.settings.touch_gamepad,
+            self.settings.pip_on_leave,
+            self.settings.gyro as u32,
+            self.settings.gyro_sensitivity,
+            self.settings.touchpad as u32,
+            self.settings.voice_chat,
+        );
+        #[cfg(target_os = "linux")]
+        if !self.settings.zero_copy {
+            nimbus_media::video::set_dmabuf_supported(false);
+        } else if nimbus_media::video::dmabuf_capable() {
+            nimbus_media::video::set_dmabuf_supported(true);
+        }
+    }
+
+    fn save_account_state(&mut self) {
+        if self.account.is_none() && self.account_id.is_none() {
+            return;
+        }
+        self.save_settings();
+        if let Some(id) = self.account_id.clone()
+            && let Err(error) = self.profiles.save(&self.paths.account_profiles(&id))
+        {
+            tracing::warn!(%error, "cannot save stream profiles");
+        }
+    }
+
+    fn activate_account(&mut self, id: String, account: Arc<Account>, gamertag: Option<String>) {
+        if self.account_id.as_deref() == Some(id.as_str()) {
+            self.account = Some(account);
+            if let Some(tag) = gamertag {
+                self.gamertag = Some(tag);
+            }
+            return;
+        }
+        self.save_account_state();
+        let settings_path = self.paths.account_settings(&id);
+        let settings = if settings_path.exists() {
+            Settings::load(&settings_path)
+        } else {
+            self.global_settings.clone()
+        };
+        let profiles = self.load_account_profiles(&id);
+        let gamertag = gamertag.or_else(|| {
+            self.accounts
+                .iter()
+                .find(|entry| entry.id == id)
+                .and_then(|entry| entry.gamertag.clone())
+        });
+        self.gamertag = gamertag;
+        self.account_id = Some(id);
+        self.account = Some(account);
+        self.settings = settings;
+        self.profiles = profiles;
+        self.settings_before_profile = None;
+        self.login_from_home = false;
+        self.sync_shared_settings();
+        self.request_focus_reset = true;
+    }
+
+    pub fn switch_account(&mut self, id: &str) {
+        if self.account_id.as_deref() == Some(id) {
+            if matches!(self.screen, Screen::Login(_)) && self.account.is_some() {
+                self.login_from_home = false;
+                self.screen = Screen::Home;
+                self.request_focus_reset = true;
+                self.refresh_all();
+            }
+            return;
+        }
+        if let Some(s) = self.stream.take() {
+            self.stop_active_stream(s);
+            let _ = self.main_tx.send(MainMsg::ShowCursor(true));
+            let _ = self.main_tx.send(MainMsg::SetFullscreen(false));
+            self.request_focus_reset = true;
+        }
+        self.recovery = None;
+        self.reauth_target = None;
+        self.login_from_home = false;
+        self.cancel_login_task();
+        self.backend_epoch = self.backend_epoch.wrapping_add(1);
+        let Some(acc) = self.account_store.load(&self.auth, id) else {
+            self.accounts = self.account_store.list();
+            self.toast("That account is no longer available. Sign in again.");
+            if self.account.is_some() {
+                self.screen = Screen::Home;
+                self.request_focus_reset = true;
+                self.refresh_all();
+            } else {
+                self.screen = Screen::Login(LoginState::Idle);
+            }
+            return;
+        };
+        if let Err(error) = self.account_store.set_active(Some(id)) {
+            tracing::warn!(account = %id, %error, "cannot save active account");
+            self.toast("Could not save the active account.");
+        }
+        self.accounts = self.account_store.list();
+        self.activate_account(id.to_owned(), Arc::new(acc), None);
+        self.consoles = Load::NotLoaded;
+        self.cloud = Load::NotLoaded;
+        self.home_base = None;
+        self.screen = Screen::Home;
+        self.request_focus_reset = true;
+        self.refresh_all();
     }
 
     pub fn sign_out(&mut self) {
@@ -528,15 +800,37 @@ impl App {
         }
         self.recovery = None;
         self.reauth_target = None;
-        self.cancel_login();
+        self.login_from_home = false;
+        self.cancel_login_task();
         self.backend_epoch = self.backend_epoch.wrapping_add(1);
-        if let Some(acc) = self.account.take() {
-            acc.delete_saved();
+        self.save_account_state();
+        let current_id = self.account_id.take();
+        if let Some(id) = &current_id
+            && let Err(error) = self.account_store.remove(id)
+        {
+            tracing::warn!(account = %id, %error, "cannot remove account token");
+            self.toast("Could not remove the saved account.");
         }
+        if let Some(acc) = self.account.take()
+            && current_id.is_none()
+            && let Err(error) = acc.delete_saved()
+        {
+            tracing::warn!(%error, "cannot remove legacy account token");
+            self.toast("Could not remove the saved account.");
+        }
+        if let Err(error) = self.account_store.set_active(None) {
+            tracing::warn!(%error, "cannot clear active account");
+        }
+        self.accounts = self.account_store.list();
         self.gamertag = None;
         self.consoles = Load::NotLoaded;
         self.cloud = Load::NotLoaded;
+        self.home_base = None;
+        self.settings = self.global_settings.clone();
+        self.profiles = ProfileStore::default();
+        self.sync_shared_settings();
         self.screen = Screen::Login(LoginState::Idle);
+        self.request_focus_reset = true;
     }
 
     pub fn refresh_all(&mut self) {
@@ -546,7 +840,7 @@ impl App {
             let epoch = self.backend_epoch;
             self.spawn(async move {
                 match acc.web_xsts().await {
-                    Ok(t) => Backend::Profile(epoch, Ok(t.gamertag.unwrap_or_default())),
+                    Ok(t) => Backend::Profile(epoch, Ok((t.gamertag.unwrap_or_default(), t.xuid))),
                     Err(xcloud::Error::ReauthRequired(_)) => Backend::AuthExpired(epoch),
                     Err(e) => Backend::Profile(epoch, Err(e.to_string())),
                 }
@@ -807,6 +1101,7 @@ impl App {
         self.shared.set_present_fps(stream_settings.present_fps);
         self.settings.present = stream_settings.present;
         self.settings.present_fps = stream_settings.present_fps;
+        self.adaptive_enabled = stream_settings.adaptive_resolution;
         let cfg = StreamConfig {
             resolution: stream_settings.resolution,
             codec: self.settings.codec,
@@ -971,6 +1266,13 @@ impl App {
             title_info: None,
             profile_key: profile_key.clone(),
             h264_profiles: Vec::new(),
+            adaptive: AdaptiveQuality::new(
+                stream_settings.resolution,
+                Instant::now(),
+                adaptive_cap_bps(&stream_settings),
+            ),
+            mic: None,
+            mic_retry_at: Instant::now(),
         });
         self.screen = Screen::Connecting(Connecting {
             name: target.name().to_owned(),
@@ -997,6 +1299,9 @@ impl App {
             .menu_open
             .store(false, std::sync::atomic::Ordering::Relaxed);
         s.cancel.store(true, Ordering::Relaxed);
+        if let Some(mut mic) = s.mic.take() {
+            mic.stop();
+        }
         let task = s.task.take();
         let session = s.session.take();
         let created = s.created.clone();
@@ -1046,6 +1351,7 @@ impl App {
         if let Some(r) = reason {
             self.toast(r);
         }
+        self.touch_overlay = None;
         self.consoles = Load::NotLoaded;
         self.refresh_consoles();
     }
@@ -1182,10 +1488,25 @@ impl App {
         if target.is_some() {
             self.reauth_target = target;
         }
+        self.login_from_home = false;
         self.cancel_login_task();
-        if let Some(acc) = self.account.take() {
-            acc.delete_saved();
+        self.save_account_state();
+        let current_id = self.account_id.take();
+        if let Some(id) = &current_id
+            && let Err(error) = self.account_store.remove(id)
+        {
+            tracing::warn!(account = %id, %error, "cannot remove account token");
         }
+        if let Some(acc) = self.account.take()
+            && current_id.is_none()
+            && let Err(error) = acc.delete_saved()
+        {
+            tracing::warn!(%error, "cannot remove legacy account token");
+        }
+        if let Err(error) = self.account_store.set_active(None) {
+            tracing::warn!(%error, "cannot clear active account");
+        }
+        self.accounts = self.account_store.list();
         self.gamertag = None;
         if self.consoles.is_loading() {
             self.consoles = Load::NotLoaded;
@@ -1193,6 +1514,9 @@ impl App {
         if self.cloud.is_loading() {
             self.cloud = Load::NotLoaded;
         }
+        self.settings = self.global_settings.clone();
+        self.profiles = ProfileStore::default();
+        self.sync_shared_settings();
         self.screen = Screen::Login(LoginState::Error(message));
         self.request_focus_reset = true;
     }
@@ -1436,7 +1760,11 @@ impl App {
             self.toast("Profile limit reached; remove a profile first.");
             return;
         }
-        match self.profiles.save(&self.paths.profiles()) {
+        let path = match &self.account_id {
+            Some(id) => self.paths.account_profiles(id),
+            None => self.paths.default_profiles(),
+        };
+        match self.profiles.save(&path) {
             Ok(()) => self.toast("Stream profile saved."),
             Err(error) => {
                 tracing::warn!(%error, "cannot save stream profile");
@@ -1491,23 +1819,51 @@ impl App {
     }
 
     pub fn save_settings(&mut self) {
-        if let Err(e) = self.settings.save(&self.paths.settings()) {
+        let path = match &self.account_id {
+            Some(id) => self.paths.account_settings(id),
+            None => self.paths.settings(),
+        };
+        if let Err(e) = self.settings.save(&path) {
             tracing::error!("cannot save settings: {e}");
             self.toast("Could not save settings. Check disk space and permissions.");
         }
-        self.shared.set_deadzone(self.settings.deadzone);
-        self.shared.set_present_fps(self.settings.present_fps);
-        self.shared.set_keyboard_mouse(
-            self.settings.keyboard_mouse,
-            self.settings.keyboard_native,
-            self.settings.mouse_mode as u32,
-            self.settings.mouse_sensitivity,
-        );
-        #[cfg(target_os = "linux")]
-        if !self.settings.zero_copy {
-            nimbus_media::video::set_dmabuf_supported(false);
-        } else if nimbus_media::video::dmabuf_capable() {
-            nimbus_media::video::set_dmabuf_supported(true);
+        self.sync_shared_settings();
+        let adaptive_changed = self.adaptive_enabled != self.settings.adaptive_resolution;
+        self.adaptive_enabled = self.settings.adaptive_resolution;
+        let cap = adaptive_cap_bps(&self.settings);
+        let restore_resolution = self.settings.resolution;
+        let mut mic_error = None;
+        if let Some(s) = self.stream.as_mut() {
+            if adaptive_changed && let Some(session) = s.session.as_ref() {
+                if self.settings.adaptive_resolution {
+                    s.adaptive = AdaptiveQuality::new(restore_resolution, Instant::now(), cap);
+                    session.handle.set_resolution(s.adaptive.tier());
+                    session.handle.set_bitrate(s.adaptive.bitrate());
+                } else {
+                    session.handle.set_resolution(restore_resolution);
+                    session
+                        .handle
+                        .set_bitrate(cap.unwrap_or_else(|| base_bitrate(restore_resolution)));
+                }
+            }
+            if self.settings.voice_chat && s.mic.is_none() {
+                if let Some(session) = s.session.as_ref() {
+                    match start_microphone(session.handle.clone()) {
+                        Ok(mic) => s.mic = Some(mic),
+                        Err(error) => {
+                            tracing::warn!(%error, "microphone unavailable");
+                            mic_error = Some(error);
+                        }
+                    }
+                }
+            } else if !self.settings.voice_chat
+                && let Some(mut mic) = s.mic.take()
+            {
+                mic.stop();
+            }
+        }
+        if let Some(error) = mic_error {
+            self.toast(format!("Microphone unavailable: {error}"));
         }
         if let Some(session) = self.stream.as_ref().and_then(|s| s.session.as_ref()) {
             let playout = std::env::var("NIMBUS_PLAYOUT_MS")
@@ -1722,13 +2078,24 @@ impl App {
                     self.screen = Screen::Login(LoginState::Error(e));
                 }
             }
-            Backend::LoggedIn(epoch, Ok(acc)) => {
+            Backend::LoggedIn(epoch, Ok(logged)) => {
                 if epoch != self.login_epoch {
                     return;
                 }
+                let LoggedInAccount {
+                    account,
+                    id,
+                    gamertag,
+                } = logged;
                 self.login_task = None;
+                self.login_from_home = false;
                 self.backend_epoch = self.backend_epoch.wrapping_add(1);
-                self.account = Some(acc);
+                if let Err(error) = self.account_store.set_active(Some(&id)) {
+                    tracing::warn!(account = %id, %error, "cannot save active account");
+                    self.toast("Could not save the active account.");
+                }
+                self.accounts = self.account_store.list();
+                self.activate_account(id, account, gamertag);
                 self.screen = Screen::Home;
                 self.request_focus_reset = true;
                 if let Some(target) = self.reauth_target.take() {
@@ -1746,9 +2113,28 @@ impl App {
                 self.login_task = None;
                 self.screen = Screen::Login(LoginState::Error(e));
             }
-            Backend::Profile(epoch, Ok(tag)) => {
-                if epoch == self.backend_epoch && !tag.is_empty() {
+            Backend::Profile(epoch, Ok((tag, xuid))) => {
+                if epoch != self.backend_epoch {
+                    return;
+                }
+                if !tag.is_empty() {
                     self.gamertag = Some(tag);
+                }
+                if self.account_id.is_none()
+                    && xuid.is_some()
+                    && let Some((id, acc)) = self
+                        .account_store
+                        .migrate_legacy(&self.auth, &self.paths.legacy_account())
+                {
+                    if let Err(error) = self.account_store.set_active(Some(&id)) {
+                        tracing::warn!(account = %id, %error, "cannot save active account");
+                    }
+                    self.account_id = Some(id.clone());
+                    self.account = Some(Arc::new(acc));
+                    self.accounts = self.account_store.list();
+                    self.profiles = self.load_account_profiles(&id);
+                    self.save_account_state();
+                    self.sync_shared_settings();
                 }
             }
             Backend::Profile(_, Err(e)) => tracing::warn!("profile unavailable: {e}"),
@@ -1868,6 +2254,7 @@ impl App {
                 match result {
                     Ok(session) => {
                         self.recovery = None;
+                        let mut mic_error = None;
                         if let Some(s) = self.stream.as_mut() {
                             s.task = None;
                             *self.shared.stream.lock() = Some(session.handle.clone());
@@ -1875,7 +2262,23 @@ impl App {
                                 session.handle.send(Command::GamepadConnected(*slot, true));
                             }
                             s.h264_profiles = session.h264_profiles.clone();
+                            if self.settings.adaptive_resolution {
+                                session.handle.set_resolution(s.adaptive.tier());
+                                session.handle.set_bitrate(s.adaptive.bitrate());
+                            }
+                            if self.settings.voice_chat {
+                                match start_microphone(session.handle.clone()) {
+                                    Ok(mic) => s.mic = Some(mic),
+                                    Err(error) => {
+                                        tracing::warn!(%error, "microphone unavailable");
+                                        mic_error = Some(error);
+                                    }
+                                }
+                            }
                             s.session = Some(session);
+                        }
+                        if let Some(error) = mic_error {
+                            self.toast(format!("Microphone unavailable: {error}"));
                         }
                         self.screen = Screen::Streaming;
                         if std::env::var("NIMBUS_DEBUG_MENU").is_ok() {
@@ -1907,6 +2310,35 @@ impl App {
             }
         }
         let mut resolution_warning = false;
+        let mut mic_failed = false;
+        if self.settings.voice_chat
+            && s.mic.is_none()
+            && s.session.is_some()
+            && now >= s.mic_retry_at
+        {
+            #[cfg(target_os = "android")]
+            let can_try = if !crate::android_mic::has_mic_permission() {
+                crate::android_mic::request_mic_permission();
+                s.mic_retry_at = now + Duration::from_secs(5);
+                false
+            } else {
+                true
+            };
+            #[cfg(not(target_os = "android"))]
+            let can_try = true;
+            if can_try {
+                s.mic_retry_at = now + Duration::from_secs(1);
+                if let Some(handle) = s.session.as_ref().map(|session| session.handle.clone()) {
+                    match start_microphone(handle) {
+                        Ok(mic) => s.mic = Some(mic),
+                        Err(error) => {
+                            tracing::warn!(%error, "microphone unavailable");
+                            s.mic_retry_at = now + Duration::from_secs(10);
+                        }
+                    }
+                }
+            }
+        }
         while let Ok(ev) = s.events.try_recv() {
             match ev {
                 StreamEvent::Connected => tracing::info!("transport connected"),
@@ -1940,7 +2372,30 @@ impl App {
                         .map(str::to_owned);
                 }
                 StreamEvent::Stats(n) => {
+                    if s.mic.as_ref().is_some_and(|mic| mic.failed()) {
+                        s.mic = None;
+                        mic_failed = true;
+                        s.mic_retry_at = now + Duration::from_secs(5);
+                        tracing::warn!("microphone input stopped");
+                    }
                     s.net = n;
+                    if self.settings.adaptive_resolution {
+                        let handle = s.session.as_ref().map(|session| session.handle.clone());
+                        if let Some(adaptation) = s.adaptive.observe(&s.net, Instant::now()) {
+                            if let Some(resolution) = adaptation.resolution {
+                                tracing::info!(?resolution, "adaptive quality: resolution");
+                                if let Some(handle) = &handle {
+                                    handle.set_resolution(resolution);
+                                }
+                            }
+                            if let Some(bitrate) = adaptation.bitrate {
+                                tracing::info!(bitrate, "adaptive quality: bitrate");
+                                if let Some(handle) = &handle {
+                                    handle.set_bitrate(bitrate);
+                                }
+                            }
+                        }
+                    }
                     s.stats_ticks += 1;
                     if s.last_stats_log.elapsed() >= Duration::from_secs(30) {
                         s.last_stats_log = Instant::now();
@@ -2018,6 +2473,11 @@ impl App {
                     }
                 }
             }
+        }
+        if mic_failed {
+            self.settings.voice_chat = false;
+            self.save_settings();
+            self.toast("Microphone input stopped.");
         }
         if resolution_warning {
             self.toast(

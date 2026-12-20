@@ -23,8 +23,12 @@ use winit::keyboard::KeyCode;
 use xcloud::protocol::input::{GamepadState, Vibration, button, stick, trigger};
 use xcloud::stream::Command;
 
-use crate::settings::{KeyAction, Keybinds};
+use crate::settings::{GyroMode, KeyAction, Keybinds, TouchpadMode};
 use crate::shared::{AppEvent, NavAction, Shared, UiMsg};
+
+#[cfg(target_os = "android")]
+#[path = "android_rumble.rs"]
+mod android_rumble;
 
 const MAX_SLOTS: u8 = 4;
 #[cfg(not(target_os = "android"))]
@@ -36,6 +40,9 @@ const NAV_REPEAT_RATE: Duration = Duration::from_millis(110);
 const STICK_NAV_THRESHOLD: f32 = 0.6;
 const SCROLL_SPEED: f32 = 1200.0;
 const SCROLL_TICK: Duration = Duration::from_millis(16);
+const GYRO_STICK_SCALE: f32 = 0.25;
+const GYRO_MOUSE_SCALE: f32 = 1000.0;
+const TOUCHPAD_MOUSE_SCALE: f32 = 960.0;
 
 #[cfg(not(target_os = "android"))]
 #[derive(Debug, Clone, Copy)]
@@ -232,6 +239,14 @@ pub enum PadEventKind {
         axis: PadAxis,
         value: f32,
     },
+    Gyro {
+        x: f32,
+        y: f32,
+    },
+    TouchpadClick {
+        down: bool,
+    },
+    TouchpadRelease,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -242,6 +257,8 @@ pub enum PadAxis {
     RightY,
     LeftTrigger,
     RightTrigger,
+    TouchpadX,
+    TouchpadY,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -320,6 +337,7 @@ fn button_bit(b: Button) -> u16 {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn send_pad(proxy: &EventLoopProxy<AppEvent>, at: Instant, kind: PadEventKind) -> bool {
     proxy
         .send_event(AppEvent::Pad(PadEvent { at, kind }))
@@ -639,6 +657,9 @@ pub struct Gamepads {
     keyboard: RawState,
     keyboard_dirty: bool,
     keyboard_at: Option<Instant>,
+    touch: RawState,
+    touch_dirty: bool,
+    touch_at: Option<Instant>,
     nav_held: Option<(NavAction, Instant, Instant)>,
     menu_combo_armed: bool,
     routed_to_game: bool,
@@ -649,6 +670,17 @@ pub struct Gamepads {
     mouse_buttons: u8,
     mouse_active: bool,
     mouse_dirty: bool,
+    gyro_mode: GyroMode,
+    gyro_sensitivity: f32,
+    gyro: (f32, f32),
+    gyro_at: Option<Instant>,
+    touchpad_mode: TouchpadMode,
+    touchpad_pos: (f32, f32),
+    touchpad_prev: (f32, f32),
+    touchpad_click: bool,
+    mouse_motion: (f32, f32),
+    motion_dirty: bool,
+    motion_at: Option<Instant>,
 }
 
 impl Default for Gamepads {
@@ -658,16 +690,18 @@ impl Default for Gamepads {
 }
 
 impl Gamepads {
-    pub fn rumble(_vibration: &Vibration) {
+    pub fn rumble(vibration: &Vibration) {
         #[cfg(not(target_os = "android"))]
         if let Some(tx) = RUMBLE.get() {
             let _ = tx.try_send(RumbleCommand {
-                slot: _vibration.gamepad_index,
-                left: _vibration.left_motor,
-                right: _vibration.right_motor,
-                duration_ms: _vibration.duration_ms,
+                slot: vibration.gamepad_index,
+                left: vibration.left_motor,
+                right: vibration.right_motor,
+                duration_ms: vibration.duration_ms,
             });
         }
+        #[cfg(target_os = "android")]
+        android_rumble::rumble(vibration);
     }
 
     pub fn new() -> Self {
@@ -676,6 +710,9 @@ impl Gamepads {
             keyboard: RawState::default(),
             keyboard_dirty: false,
             keyboard_at: None,
+            touch: RawState::default(),
+            touch_dirty: false,
+            touch_at: None,
             nav_held: None,
             menu_combo_armed: true,
             routed_to_game: false,
@@ -686,6 +723,17 @@ impl Gamepads {
             mouse_buttons: 0,
             mouse_active: false,
             mouse_dirty: false,
+            gyro_mode: GyroMode::Off,
+            gyro_sensitivity: 1.0,
+            gyro: (0.0, 0.0),
+            gyro_at: None,
+            touchpad_mode: TouchpadMode::Off,
+            touchpad_pos: (0.0, 0.0),
+            touchpad_prev: (0.0, 0.0),
+            touchpad_click: false,
+            mouse_motion: (0.0, 0.0),
+            motion_dirty: false,
+            motion_at: None,
         }
     }
 
@@ -736,6 +784,10 @@ impl Gamepads {
                 if let Some(i) = self.pads.iter().position(|p| p.id == id) {
                     let p = self.pads.remove(i);
                     tracing::info!(name = %p.name, "controller disconnected");
+                    self.touchpad_pos = (0.0, 0.0);
+                    self.touchpad_prev = (0.0, 0.0);
+                    self.touchpad_click = false;
+                    self.mark_motion_dirty(at);
                     if let Some(h) = shared.stream.lock().clone() {
                         h.gamepad(p.slot, GamepadState::default());
                         if p.slot != 0 {
@@ -759,25 +811,162 @@ impl Gamepads {
                     }
                 }
             }
-            PadEventKind::Axis { id, axis, value } => {
-                if let Some(p) = self.pads.iter_mut().find(|p| p.id == id) {
-                    let v = match axis {
-                        PadAxis::LeftX => &mut p.raw.lx,
-                        PadAxis::LeftY => &mut p.raw.ly,
-                        PadAxis::RightX => &mut p.raw.rx,
-                        PadAxis::RightY => &mut p.raw.ry,
-                        PadAxis::LeftTrigger => &mut p.raw.lt,
-                        PadAxis::RightTrigger => &mut p.raw.rt,
-                    };
-                    if *v != value {
-                        *v = value;
-                        p.at = Some(p.at.map_or(at, |t| t.min(at)));
-                        p.dirty = true;
+            PadEventKind::Axis { id, axis, value } => match axis {
+                PadAxis::TouchpadX => self.touchpad_axis(Some(value), None, at),
+                PadAxis::TouchpadY => self.touchpad_axis(None, Some(value), at),
+                _ => {
+                    if let Some(p) = self.pads.iter_mut().find(|p| p.id == id) {
+                        let v = match axis {
+                            PadAxis::LeftX => &mut p.raw.lx,
+                            PadAxis::LeftY => &mut p.raw.ly,
+                            PadAxis::RightX => &mut p.raw.rx,
+                            PadAxis::RightY => &mut p.raw.ry,
+                            PadAxis::LeftTrigger => &mut p.raw.lt,
+                            PadAxis::RightTrigger => &mut p.raw.rt,
+                            PadAxis::TouchpadX | PadAxis::TouchpadY => unreachable!(),
+                        };
+                        if *v != value {
+                            *v = value;
+                            p.at = Some(p.at.map_or(at, |t| t.min(at)));
+                            p.dirty = true;
+                        }
                     }
                 }
+            },
+            PadEventKind::Gyro { x, y } => self.apply_gyro(x, y, at),
+            PadEventKind::TouchpadClick { down } => {
+                self.touchpad_click = down;
+                if self.touchpad_mode == TouchpadMode::RightStick {
+                    self.mark_motion_dirty(at);
+                }
+            }
+            PadEventKind::TouchpadRelease => {
+                self.touchpad_pos = (0.0, 0.0);
+                self.touchpad_prev = (0.0, 0.0);
+                self.touchpad_click = false;
+                self.mark_motion_dirty(at);
             }
         }
         false
+    }
+
+    pub fn configure_gyro(&mut self, mode: GyroMode, sensitivity: f32) {
+        let changed = self.gyro_mode != mode;
+        self.gyro_mode = mode;
+        self.gyro_sensitivity = sensitivity.clamp(0.1, 5.0);
+        self.gyro_at = None;
+        #[cfg(target_os = "android")]
+        crate::android_sensors::set_enabled(mode != GyroMode::Off);
+        if mode == GyroMode::Off {
+            self.gyro = (0.0, 0.0);
+            self.mark_motion_dirty(Instant::now());
+        } else if changed {
+            self.mark_motion_dirty(Instant::now());
+        }
+    }
+
+    pub fn configure_touchpad(&mut self, mode: TouchpadMode) {
+        if self.touchpad_mode == mode {
+            return;
+        }
+        self.touchpad_mode = mode;
+        self.touchpad_pos = (0.0, 0.0);
+        self.touchpad_prev = (0.0, 0.0);
+        self.touchpad_click = false;
+        self.mark_motion_dirty(Instant::now());
+    }
+
+    pub fn set_gyro(&mut self, x: f32, y: f32) {
+        self.apply_gyro(x, y, Instant::now());
+    }
+
+    pub fn set_touchpad(&mut self, x: f32, y: f32) {
+        let at = Instant::now();
+        self.touchpad_axis(Some(x), Some(y), at);
+    }
+
+    pub fn take_mouse_motion(&mut self) -> (i32, i32) {
+        let x = self.mouse_motion.0.round() as i32;
+        let y = self.mouse_motion.1.round() as i32;
+        self.mouse_motion.0 -= x as f32;
+        self.mouse_motion.1 -= y as f32;
+        (x, y)
+    }
+
+    pub fn touchpad_click(&self) -> bool {
+        self.touchpad_click
+    }
+
+    pub fn set_touch_state(&mut self, state: Option<GamepadState>) {
+        let next = state.map_or_else(RawState::default, |s| RawState {
+            buttons: s.buttons,
+            lx: s.left_x as f32 / 32767.0,
+            ly: s.left_y as f32 / 32767.0,
+            rx: s.right_x as f32 / 32767.0,
+            ry: s.right_y as f32 / 32767.0,
+            lt: s.left_trigger as f32 / 65535.0,
+            rt: s.right_trigger as f32 / 65535.0,
+        });
+        if next != self.touch {
+            self.touch = next;
+            self.touch_dirty = true;
+            self.touch_at = Some(Instant::now());
+        }
+    }
+
+    fn mark_motion_dirty(&mut self, at: Instant) {
+        self.motion_dirty = true;
+        self.motion_at = Some(self.motion_at.map_or(at, |t| t.min(at)));
+        if let Some(p) = self.pads.iter_mut().find(|p| p.slot == 0) {
+            p.dirty = true;
+            p.at = Some(p.at.map_or(at, |t| t.min(at)));
+        }
+    }
+
+    fn apply_gyro(&mut self, x: f32, y: f32, at: Instant) {
+        if self.gyro_mode == GyroMode::Off {
+            return;
+        }
+        let dt = self.gyro_at.map_or(0.0, |t| {
+            at.saturating_duration_since(t)
+                .as_secs_f32()
+                .clamp(0.0, 0.1)
+        });
+        self.gyro = (x, y);
+        self.gyro_at = Some(at);
+        match self.gyro_mode {
+            GyroMode::Off => {}
+            GyroMode::RightStick => self.mark_motion_dirty(at),
+            GyroMode::Mouse => {
+                let gain = self.gyro_sensitivity * GYRO_MOUSE_SCALE * dt;
+                self.mouse_motion.0 += x * gain;
+                self.mouse_motion.1 += y * gain;
+            }
+        }
+    }
+
+    fn touchpad_axis(&mut self, x: Option<f32>, y: Option<f32>, at: Instant) {
+        if let Some(x) = x {
+            let x = x.clamp(-1.0, 1.0);
+            let dx = x - self.touchpad_prev.0;
+            self.touchpad_prev.0 = x;
+            self.touchpad_pos.0 = x;
+            if self.touchpad_mode == TouchpadMode::Mouse {
+                self.mouse_motion.0 += dx * TOUCHPAD_MOUSE_SCALE;
+            }
+        }
+        if let Some(y) = y {
+            let y = y.clamp(-1.0, 1.0);
+            let dy = y - self.touchpad_prev.1;
+            self.touchpad_prev.1 = y;
+            self.touchpad_pos.1 = y;
+            if self.touchpad_mode == TouchpadMode::Mouse {
+                self.mouse_motion.1 += dy * TOUCHPAD_MOUSE_SCALE;
+            }
+        }
+        if self.touchpad_mode == TouchpadMode::RightStick {
+            self.mark_motion_dirty(at);
+        }
     }
 
     pub fn handle_key(
@@ -908,8 +1097,28 @@ impl Gamepads {
             raw.ly = pick(raw.ly, k.ly);
             raw.lt = raw.lt.max(k.lt);
             raw.rt = raw.rt.max(k.rt);
+            let t = self.touch;
+            raw.buttons |= t.buttons;
+            raw.lx = pick(raw.lx, t.lx);
+            raw.ly = pick(raw.ly, t.ly);
+            raw.rx = pick(raw.rx, t.rx);
+            raw.ry = pick(raw.ry, t.ry);
+            raw.lt = raw.lt.max(t.lt);
+            raw.rt = raw.rt.max(t.rt);
         }
         if slot == 0 {
+            if self.gyro_mode == GyroMode::RightStick {
+                let gain = self.gyro_sensitivity * GYRO_STICK_SCALE;
+                raw.rx = (raw.rx + self.gyro.0 * gain).clamp(-1.0, 1.0);
+                raw.ry = (raw.ry + self.gyro.1 * gain).clamp(-1.0, 1.0);
+            }
+            if self.touchpad_mode == TouchpadMode::RightStick {
+                raw.rx = (raw.rx + self.touchpad_pos.0).clamp(-1.0, 1.0);
+                raw.ry = (raw.ry - self.touchpad_pos.1).clamp(-1.0, 1.0);
+                if self.touchpad_click {
+                    raw.buttons |= button::RIGHT_THUMB;
+                }
+            }
             if self.mouse_active || self.mouse_dirty {
                 raw.rx = self.mouse_stick.0;
                 raw.ry = self.mouse_stick.1;
@@ -979,6 +1188,10 @@ impl Gamepads {
             }
             self.keyboard_dirty = false;
             self.keyboard_at = None;
+            self.motion_dirty = false;
+            self.motion_at = None;
+            self.touch_dirty = false;
+            self.touch_at = None;
             return;
         }
         if !combo {
@@ -1021,6 +1234,19 @@ impl Gamepads {
                 ats[count] = Some(now);
                 count += 1;
             }
+            let motion_at = std::mem::take(&mut self.motion_at);
+            if std::mem::take(&mut self.motion_dirty) {
+                if let Some(i) = slots[..count].iter().position(|s| *s == 0) {
+                    ats[i] = match (ats[i], motion_at) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                } else if count < slots.len() {
+                    slots[count] = 0;
+                    ats[count] = motion_at;
+                    count += 1;
+                }
+            }
             let keyboard_at = std::mem::take(&mut self.keyboard_at);
             if std::mem::take(&mut self.keyboard_dirty) {
                 if let Some(i) = slots[..count].iter().position(|s| *s == 0) {
@@ -1031,6 +1257,19 @@ impl Gamepads {
                 } else if count < slots.len() {
                     slots[count] = 0;
                     ats[count] = keyboard_at;
+                    count += 1;
+                }
+            }
+            let touch_at = std::mem::take(&mut self.touch_at);
+            if std::mem::take(&mut self.touch_dirty) {
+                if let Some(i) = slots[..count].iter().position(|s| *s == 0) {
+                    ats[i] = match (ats[i], touch_at) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                } else if count < slots.len() {
+                    slots[count] = 0;
+                    ats[count] = touch_at;
                     count += 1;
                 }
             }
@@ -1053,6 +1292,10 @@ impl Gamepads {
             }
             self.keyboard_dirty = false;
             self.keyboard_at = None;
+            self.motion_dirty = false;
+            self.motion_at = None;
+            self.touch_dirty = false;
+            self.touch_at = None;
             self.ui_navigation(ui, !shared.is_streaming(), shared.deadzone());
         }
     }

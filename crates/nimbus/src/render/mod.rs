@@ -9,7 +9,7 @@ use nimbus_media::video::{CpuImage, FrameImage, Matrix, PixelLayout, VideoFrame}
 #[cfg(target_os = "linux")]
 use nimbus_media::video::{DmaBufImage, DmaBufLease};
 
-use crate::settings::{PresentPref, Upscaling};
+use crate::settings::{FrameGeneration, HdrMode, PresentPref, ScalingMode, Upscaling};
 
 #[cfg(target_os = "linux")]
 mod dmabuf;
@@ -44,6 +44,56 @@ struct FsrPlan {
     h: f32,
 }
 
+#[derive(Clone, Copy)]
+struct VideoRect {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum HdrEncoding {
+    Pq,
+    Hlg,
+    ExtendedSrgb,
+    ExtendedSrgbLinear,
+}
+
+impl HdrEncoding {
+    fn entry_point(self) -> &'static str {
+        match self {
+            Self::Pq => "fs_pq",
+            Self::Hlg => "fs_hlg",
+            Self::ExtendedSrgb => "fs_extended_srgb",
+            Self::ExtendedSrgbLinear => "fs_extended_srgb_linear",
+        }
+    }
+
+    fn color_space(self) -> wgpu::SurfaceColorSpace {
+        match self {
+            Self::Pq => wgpu::SurfaceColorSpace::Bt2100Pq,
+            Self::Hlg => wgpu::SurfaceColorSpace::Bt2100Hlg,
+            Self::ExtendedSrgb => wgpu::SurfaceColorSpace::ExtendedSrgb,
+            Self::ExtendedSrgbLinear => wgpu::SurfaceColorSpace::ExtendedSrgbLinear,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HdrSurface {
+    format: wgpu::TextureFormat,
+    color_space: wgpu::SurfaceColorSpace,
+    encoding: HdrEncoding,
+}
+
+struct HdrSource {
+    width: u32,
+    height: u32,
+    texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+}
+
 struct FsrTargets {
     src_width: u32,
     src_height: u32,
@@ -63,6 +113,27 @@ struct VideoTextures {
     zero_copy: bool,
     planes: Vec<wgpu::Texture>,
     bind_group: wgpu::BindGroup,
+}
+
+struct BlendSnapshot {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+struct BlendState {
+    width: u32,
+    height: u32,
+    slots: [BlendSnapshot; 2],
+    current: usize,
+    has_capture: bool,
+    has_previous: bool,
+    pending_capture: bool,
+    bind_group: Option<wgpu::BindGroup>,
+}
+
+struct BlendPipeline {
+    layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::RenderPipeline,
 }
 
 #[cfg(target_os = "linux")]
@@ -157,6 +228,8 @@ pub struct Renderer {
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    sdr_format: wgpu::TextureFormat,
+    hdr_surface: Option<HdrSurface>,
     present_modes: Vec<wgpu::PresentMode>,
     pub adapter_name: String,
     pub max_texture_side: u32,
@@ -169,6 +242,8 @@ pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
     rgb_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
+    hdr_pipeline: Option<wgpu::RenderPipeline>,
+    blend_pipeline: Option<BlendPipeline>,
     fsr_pipeline: wgpu::ComputePipeline,
     bind_layout: wgpu::BindGroupLayout,
     blit_bind_layout: wgpu::BindGroupLayout,
@@ -180,7 +255,12 @@ pub struct Renderer {
     video: Option<VideoTextures>,
     video_params: VideoParams,
     fsr: Option<FsrTargets>,
+    hdr_source: Option<HdrSource>,
+    blend: Option<BlendState>,
+    frame_generation: FrameGeneration,
     upscaling: Upscaling,
+    scaling: ScalingMode,
+    hdr: HdrMode,
 
     egui: egui_wgpu::Renderer,
     screenshot: Option<std::path::PathBuf>,
@@ -219,6 +299,77 @@ fn pick_present_mode(pref: PresentPref, available: &[wgpu::PresentMode]) -> wgpu
         .copied()
         .find(|m| available.contains(m))
         .unwrap_or(P::Fifo)
+}
+
+fn pick_surface_format(caps: &wgpu::SurfaceCapabilities) -> wgpu::TextureFormat {
+    caps.formats
+        .iter()
+        .copied()
+        .find(|f| !f.is_srgb())
+        .unwrap_or(caps.formats[0])
+}
+
+fn pick_hdr_surface(caps: &wgpu::SurfaceCapabilities) -> Option<HdrSurface> {
+    let preferences = [
+        (HdrEncoding::Pq, wgpu::SurfaceColorSpaces::BT2100_PQ),
+        (HdrEncoding::Hlg, wgpu::SurfaceColorSpaces::BT2100_HLG),
+        (
+            HdrEncoding::ExtendedSrgb,
+            wgpu::SurfaceColorSpaces::EXTENDED_SRGB,
+        ),
+        (
+            HdrEncoding::ExtendedSrgbLinear,
+            wgpu::SurfaceColorSpaces::EXTENDED_SRGB_LINEAR,
+        ),
+    ];
+    for (encoding, color_space) in preferences {
+        let format = caps
+            .format_capabilities
+            .iter()
+            .filter(|fc| fc.color_spaces.contains(color_space))
+            .min_by_key(|fc| match fc.format {
+                wgpu::TextureFormat::Rgb10a2Unorm => 0u8,
+                wgpu::TextureFormat::Rgba16Float => 1,
+                _ => 2,
+            })
+            .map(|fc| fc.format);
+        if let Some(format) = format {
+            return Some(HdrSurface {
+                format,
+                color_space: encoding.color_space(),
+                encoding,
+            });
+        }
+    }
+    None
+}
+
+fn video_placement(mode: ScalingMode, stream: (u32, u32), viewport: (u32, u32)) -> VideoRect {
+    let vw = stream.0 as f32;
+    let vh = stream.1 as f32;
+    let sw = viewport.0 as f32;
+    let sh = viewport.1 as f32;
+    let (w, h) = match mode {
+        ScalingMode::Fit => {
+            let scale = (sw / vw).min(sh / vh);
+            ((vw * scale).round().max(1.0), (vh * scale).round().max(1.0))
+        }
+        ScalingMode::Stretch => (sw, sh),
+        ScalingMode::Crop => {
+            let scale = (sw / vw).max(sh / vh);
+            ((vw * scale).round().max(1.0), (vh * scale).round().max(1.0))
+        }
+        ScalingMode::Integer => {
+            let scale = (sw / vw).min(sh / vh).floor().max(1.0);
+            (vw * scale, vh * scale)
+        }
+    };
+    VideoRect {
+        x: ((sw - w) / 2.0).floor(),
+        y: ((sh - h) / 2.0).floor(),
+        w,
+        h,
+    }
 }
 
 fn request_device(
@@ -328,19 +479,21 @@ impl Renderer {
         }
 
         let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| !f.is_srgb())
-            .unwrap_or(caps.formats[0]);
+        let sdr_format = pick_surface_format(&caps);
+        let hdr_surface = pick_hdr_surface(&caps);
         let present_modes = caps.present_modes.clone();
         let present_mode = pick_present_mode(present, &present_modes);
-        tracing::info!(?format, ?present_mode, available = ?present_modes, "surface");
+        tracing::info!(
+            ?sdr_format,
+            ?present_mode,
+            available = ?present_modes,
+            hdr = ?hdr_surface,
+            "surface"
+        );
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | (caps.usages & wgpu::TextureUsages::COPY_SRC),
-            format,
+            format: sdr_format,
             width: width.max(1),
             height: height.max(1),
             present_mode,
@@ -412,7 +565,7 @@ impl Renderer {
                 module: &shader,
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format,
+                    format: sdr_format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -552,7 +705,7 @@ impl Renderer {
                 module: &blit_shader,
                 entry_point: Some("fs_blit"),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format,
+                    format: sdr_format,
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -563,6 +716,43 @@ impl Renderer {
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
+        });
+
+        let hdr_pipeline = hdr_surface.map(|hdr| {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("hdr encode"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("hdr.wgsl").into()),
+            });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("hdr encode"),
+                bind_group_layouts: &[Some(&blit_bind_layout)],
+                immediate_size: 0,
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("hdr encode"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(hdr.encoding.entry_point()),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: hdr.format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
         });
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -603,7 +793,7 @@ impl Renderer {
 
         let egui = egui_wgpu::Renderer::new(
             &device,
-            format,
+            sdr_format,
             egui_wgpu::RendererOptions {
                 msaa_samples: 1,
                 depth_stencil_format: None,
@@ -632,6 +822,8 @@ impl Renderer {
             queue,
             surface,
             config,
+            sdr_format,
+            hdr_surface,
             present_modes,
             adapter_name: format!("{} ({:?})", info.name, info.backend),
             max_texture_side,
@@ -643,6 +835,8 @@ impl Renderer {
             pipeline,
             rgb_pipeline,
             blit_pipeline,
+            hdr_pipeline,
+            blend_pipeline: None,
             fsr_pipeline,
             bind_layout,
             blit_bind_layout,
@@ -661,7 +855,12 @@ impl Renderer {
                 _pad: [0; 2],
             },
             fsr: None,
+            hdr_source: None,
+            blend: None,
+            frame_generation: FrameGeneration::Off,
             upscaling: Upscaling::Off,
+            scaling: ScalingMode::Fit,
+            hdr: HdrMode::Off,
             #[cfg(target_os = "macos")]
             metal_cache,
             #[cfg(target_os = "macos")]
@@ -725,7 +924,7 @@ impl Renderer {
             return;
         };
         let bgra = matches!(
-            self.config.format,
+            self.sdr_format,
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
         );
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
@@ -757,6 +956,7 @@ impl Renderer {
             self.config.width = width;
             self.config.height = height;
         }
+        self.blend = None;
         self.surface.configure(&self.device, &self.config);
     }
 
@@ -769,6 +969,7 @@ impl Renderer {
         }
         self.config.width = width;
         self.config.height = height;
+        self.blend = None;
         self.surface.configure(&self.device, &self.config);
     }
 
@@ -807,6 +1008,7 @@ impl Renderer {
     pub fn clear_video(&mut self) {
         self.video = None;
         self.fsr = None;
+        self.blend = None;
         #[cfg(target_os = "linux")]
         {
             self.pending_dmabuf = None;
@@ -1159,17 +1361,21 @@ impl Renderer {
             #[cfg(target_os = "macos")]
             FrameImage::PixelBuffer(_) => "zero-copy upload",
         };
-        match &frame.image {
+        let uploaded = match &frame.image {
             FrameImage::Cpu(img) => {
                 #[cfg(target_os = "linux")]
                 self.release_active_dmabuf();
-                self.upload_cpu(img, frame.width, frame.height)
+                self.upload_cpu(img, frame.width, frame.height);
+                true
             }
             #[cfg(target_os = "linux")]
             FrameImage::DmaBuf(img) => {
                 if !self.upload_dmabuf(img) {
                     nimbus_media::video::set_dmabuf_supported(false);
                     tracing::warn!("dmabuf import failed; falling back to CPU frames");
+                    false
+                } else {
+                    true
                 }
             }
             #[cfg(target_os = "macos")]
@@ -1181,6 +1387,21 @@ impl Renderer {
                     let img = pb.copy_to_cpu(&self.pool);
                     self.upload_cpu(&img, frame.width, frame.height);
                 }
+                true
+            }
+        };
+        if self.frame_generation == FrameGeneration::Blend {
+            if !uploaded || self.upscaling == Upscaling::Fsr {
+                self.blend = None;
+            } else if self.blend.as_ref().is_some_and(|blend| {
+                blend.width != frame.width || blend.height != frame.height || blend.pending_capture
+            }) {
+                self.blend = Some(self.new_blend_state(frame.width, frame.height, true));
+            } else if let Some(blend) = self.blend.as_mut() {
+                blend.pending_capture = true;
+                blend.bind_group = None;
+            } else {
+                self.blend = Some(self.new_blend_state(frame.width, frame.height, true));
             }
         }
         let elapsed_ms = started.elapsed().as_secs_f32() * 1000.0;
@@ -1232,7 +1453,292 @@ impl Renderer {
         if upscaling != Upscaling::Fsr {
             self.fsr = None;
         }
+        if upscaling == Upscaling::Fsr {
+            self.blend = None;
+        }
         self.upscaling = upscaling;
+    }
+
+    pub fn set_frame_generation(&mut self, mode: FrameGeneration) {
+        if self.frame_generation == mode {
+            return;
+        }
+        self.frame_generation = mode;
+        self.blend = None;
+        if mode == FrameGeneration::Blend && self.blend_pipeline.is_none() {
+            self.blend_pipeline = Some(self.create_blend_pipeline());
+        }
+    }
+
+    fn create_blend_pipeline(&self) -> BlendPipeline {
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("blend"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("blend.wgsl").into()),
+            });
+        let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("blend"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    tex_entry(1),
+                    tex_entry(2),
+                ],
+            });
+        let pipeline_layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("blend"),
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            });
+        let pipeline = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("blend"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_blend"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.sdr_format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+        BlendPipeline { layout, pipeline }
+    }
+
+    fn new_blend_state(&self, width: u32, height: u32, pending_capture: bool) -> BlendState {
+        let make = |label: &str| {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.sdr_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            BlendSnapshot {
+                _texture: texture,
+                view,
+            }
+        };
+        BlendState {
+            width,
+            height,
+            slots: [make("blend frame 0"), make("blend frame 1")],
+            current: 0,
+            has_capture: false,
+            has_previous: false,
+            pending_capture,
+            bind_group: None,
+        }
+    }
+
+    pub fn can_interpolate(&self) -> bool {
+        self.frame_generation == FrameGeneration::Blend
+            && self.upscaling != Upscaling::Fsr
+            && self.video.is_some()
+            && self.blend_pipeline.is_some()
+            && self.blend.as_ref().is_some_and(|blend| {
+                blend.has_previous && !blend.pending_capture && blend.bind_group.is_some()
+            })
+    }
+
+    fn encode_blend_capture(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let Some(blend_pipeline) = self.blend_pipeline.as_ref() else {
+            return;
+        };
+        let Some(video) = self.video.as_ref() else {
+            return;
+        };
+        let Some(blend) = self.blend.as_mut() else {
+            return;
+        };
+        if !blend.pending_capture || blend.width != video.width || blend.height != video.height {
+            return;
+        }
+        let dest = if blend.has_capture {
+            1 - blend.current
+        } else {
+            blend.current
+        };
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("blend capture"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &blend.slots[dest].view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &video.bind_group, &[]);
+            pass.set_viewport(0.0, 0.0, blend.width as f32, blend.height as f32, 0.0, 1.0);
+            pass.draw(0..3, 0..1);
+        }
+        blend.has_previous = blend.has_capture;
+        blend.current = dest;
+        blend.has_capture = true;
+        blend.pending_capture = false;
+        if blend.has_previous {
+            let previous = 1 - blend.current;
+            let current = blend.current;
+            blend.bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("blend"),
+                layout: &blend_pipeline.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&blend.slots[previous].view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&blend.slots[current].view),
+                    },
+                ],
+            }));
+        } else {
+            blend.bind_group = None;
+        }
+    }
+
+    pub fn set_scaling(&mut self, scaling: ScalingMode) {
+        self.scaling = scaling;
+    }
+
+    pub fn set_hdr(&mut self, hdr: HdrMode) {
+        if self.hdr == hdr {
+            return;
+        }
+        self.hdr = hdr;
+        let target = if hdr == HdrMode::ToneMap {
+            self.hdr_surface
+        } else {
+            None
+        };
+        let (format, color_space) = match target {
+            Some(surface) => (surface.format, surface.color_space),
+            None => (self.sdr_format, wgpu::SurfaceColorSpace::Auto),
+        };
+        if self.config.format != format || self.config.color_space != color_space {
+            self.config.format = format;
+            self.config.color_space = color_space;
+            self.surface.configure(&self.device, &self.config);
+        }
+        match (hdr, target) {
+            (HdrMode::ToneMap, Some(surface)) => {
+                tracing::info!(
+                    format = ?surface.format,
+                    color_space = ?surface.color_space,
+                    encoding = ?surface.encoding,
+                    "HDR output enabled"
+                );
+            }
+            (HdrMode::ToneMap, None) => {
+                tracing::warn!(
+                    "HDR tone mapping requested but no supported HDR surface color space is available; using SDR"
+                );
+            }
+            (HdrMode::Off, _) => tracing::info!("HDR output disabled"),
+        }
+    }
+
+    fn ensure_hdr_source(&mut self, width: u32, height: u32) {
+        if let Some(source) = &self.hdr_source
+            && source.width == width
+            && source.height == height
+        {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hdr source"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.sdr_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hdr source"),
+            layout: &self.blit_bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+            ],
+        });
+        self.hdr_source = Some(HdrSource {
+            width,
+            height,
+            texture,
+            bind_group,
+        });
     }
 
     fn ensure_fsr(
@@ -1378,20 +1884,47 @@ impl Renderer {
     ) -> Option<FrameInfo> {
         let mut textures = std::mem::take(&mut output.textures_delta);
         self.upload_egui_textures(&mut textures);
-        let result = self.render_inner(draw_video, Some((egui_ctx, output, pixels_per_point)));
+        let result = self.render_inner(
+            draw_video,
+            Some((egui_ctx, output, pixels_per_point)),
+            false,
+        );
+        self.free_egui_textures(&mut textures);
+        result
+    }
+
+    pub fn render_interpolated(
+        &mut self,
+        draw_video: bool,
+        egui_ctx: &egui::Context,
+        mut output: egui::FullOutput,
+        pixels_per_point: f32,
+    ) -> Option<FrameInfo> {
+        let mut textures = std::mem::take(&mut output.textures_delta);
+        self.upload_egui_textures(&mut textures);
+        let result =
+            self.render_inner(draw_video, Some((egui_ctx, output, pixels_per_point)), true);
         self.free_egui_textures(&mut textures);
         result
     }
 
     pub fn render_video_only(&mut self, draw_video: bool) -> Option<FrameInfo> {
-        self.render_inner(draw_video, None)
+        self.render_inner(draw_video, None, false)
+    }
+
+    pub fn render_video_only_interpolated(&mut self, draw_video: bool) -> Option<FrameInfo> {
+        self.render_inner(draw_video, None, true)
     }
 
     fn render_inner(
         &mut self,
         draw_video: bool,
         egui: Option<(&egui::Context, egui::FullOutput, f32)>,
+        interpolate: bool,
     ) -> Option<FrameInfo> {
+        if interpolate && !self.can_interpolate() {
+            return None;
+        }
         #[cfg(any(target_os = "linux", target_os = "android"))]
         let _ = self.device.poll(wgpu::PollType::Poll);
         let surface_start = Instant::now();
@@ -1445,8 +1978,12 @@ impl Renderer {
                 );
             }
         }
-        let offscreen = match (&frame, &self.screenshot) {
-            (None, Some(_)) => Some(self.device.create_texture(&wgpu::TextureDescriptor {
+        let hdr_active = self.hdr == HdrMode::ToneMap && self.hdr_surface.is_some();
+        if frame.is_none() && self.screenshot.is_none() {
+            return None;
+        }
+        let offscreen = if !hdr_active && frame.is_none() {
+            Some(self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("offscreen"),
                 size: wgpu::Extent3d {
                     width: self.config.width,
@@ -1456,38 +1993,41 @@ impl Renderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: self.config.format,
+                format: self.sdr_format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
-            })),
-            (None, None) => return None,
-            _ => None,
+            }))
+        } else {
+            None
         };
-        let target: &wgpu::Texture = match (&frame, &offscreen) {
-            (Some(f), _) => &f.texture,
-            (None, Some(t)) => t,
-            (None, None) => unreachable!(),
+        if hdr_active {
+            self.ensure_hdr_source(self.config.width, self.config.height);
+        }
+        let surface_texture: Option<&wgpu::Texture> = match (&frame, &offscreen) {
+            (Some(f), _) => Some(&f.texture),
+            (None, Some(t)) => Some(t),
+            (None, None) => None,
         };
-        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
 
         let fsr_plan = if draw_video && self.upscaling == Upscaling::Fsr {
             self.video.as_ref().and_then(|v| {
-                let (sw, sh) = (self.config.width as f32, self.config.height as f32);
-                let scale = (sw / v.width as f32).min(sh / v.height as f32);
-                let (w, h) = (v.width as f32 * scale, v.height as f32 * scale);
-                let dst_width = w.round().max(1.0) as u32;
-                let dst_height = h.round().max(1.0) as u32;
+                let viewport = (self.config.width, self.config.height);
+                if v.width >= viewport.0 || v.height >= viewport.1 {
+                    return None;
+                }
+                let rect = video_placement(self.scaling, (v.width, v.height), viewport);
+                let dst_width = rect.w as u32;
+                let dst_height = rect.h as u32;
                 if dst_width <= v.width || dst_height <= v.height {
                     return None;
                 }
-                let (x, y) = ((sw - w) / 2.0, (sh - h) / 2.0);
                 Some(FsrPlan {
                     src: (v.width, v.height),
                     dst: (dst_width, dst_height),
-                    x: x.floor(),
-                    y: y.floor(),
-                    w: w.round(),
-                    h: h.round(),
+                    x: rect.x,
+                    y: rect.y,
+                    w: dst_width as f32,
+                    h: dst_height as f32,
                 })
             })
         } else {
@@ -1497,6 +2037,35 @@ impl Renderer {
             self.ensure_fsr(plan.src.0, plan.src.1, plan.dst.0, plan.dst.1);
             self.write_fsr_params(plan.src, plan.dst, self.video_params.sharpness);
         }
+
+        let main_view = if hdr_active {
+            let Some(source) = self.hdr_source.as_ref() else {
+                unreachable!("HDR source was just ensured");
+            };
+            source
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        } else {
+            let Some(texture) = surface_texture else {
+                unreachable!("offscreen target exists without a surface frame");
+            };
+            texture.create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let hdr_bind_group = if hdr_active {
+            self.hdr_source
+                .as_ref()
+                .map(|source| source.bind_group.clone())
+        } else {
+            None
+        };
+        let final_view = if hdr_active {
+            frame.as_ref().map(|f| {
+                f.texture
+                    .create_view(&wgpu::TextureViewDescriptor::default())
+            })
+        } else {
+            None
+        };
 
         let egui_frame = egui.map(|(context, output, pixels_per_point)| {
             let primitives = context.tessellate(output.shapes, pixels_per_point);
@@ -1517,6 +2086,10 @@ impl Renderer {
         } else {
             Vec::new()
         };
+
+        if draw_video && self.frame_generation == FrameGeneration::Blend {
+            self.encode_blend_capture(&mut encoder);
+        }
 
         if let Some(plan) = fsr_plan {
             let Some(f) = &self.fsr else {
@@ -1563,7 +2136,7 @@ impl Renderer {
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("main"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
+                        view: &main_view,
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
@@ -1578,8 +2151,37 @@ impl Renderer {
                 })
                 .forget_lifetime();
 
-            if draw_video && let Some(v) = &self.video {
-                let (sw, sh) = (self.config.width as f32, self.config.height as f32);
+            if draw_video && interpolate {
+                let blend = self
+                    .blend
+                    .as_ref()
+                    .unwrap_or_else(|| unreachable!("interpolation requires blend state"));
+                let pipeline = self
+                    .blend_pipeline
+                    .as_ref()
+                    .unwrap_or_else(|| unreachable!("interpolation requires blend pipeline"));
+                let bind_group = blend
+                    .bind_group
+                    .as_ref()
+                    .unwrap_or_else(|| unreachable!("interpolation requires blend bind group"));
+                let rect = video_placement(
+                    self.scaling,
+                    (blend.width, blend.height),
+                    (self.config.width, self.config.height),
+                );
+                pass.set_viewport(rect.x, rect.y, rect.w, rect.h, 0.0, 1.0);
+                pass.set_pipeline(&pipeline.pipeline);
+                pass.set_bind_group(0, bind_group, &[]);
+                pass.draw(0..3, 0..1);
+                pass.set_viewport(
+                    0.0,
+                    0.0,
+                    self.config.width as f32,
+                    self.config.height as f32,
+                    0.0,
+                    1.0,
+                );
+            } else if draw_video && let Some(v) = &self.video {
                 let mut drew_fsr = false;
                 if let Some(plan) = fsr_plan
                     && let Some(f) = &self.fsr
@@ -1591,15 +2193,24 @@ impl Renderer {
                     drew_fsr = true;
                 }
                 if !drew_fsr {
-                    let scale = (sw / v.width as f32).min(sh / v.height as f32);
-                    let (w, h) = (v.width as f32 * scale, v.height as f32 * scale);
-                    let (x, y) = ((sw - w) / 2.0, (sh - h) / 2.0);
-                    pass.set_viewport(x.floor(), y.floor(), w.round(), h.round(), 0.0, 1.0);
+                    let rect = video_placement(
+                        self.scaling,
+                        (v.width, v.height),
+                        (self.config.width, self.config.height),
+                    );
+                    pass.set_viewport(rect.x, rect.y, rect.w, rect.h, 0.0, 1.0);
                     pass.set_pipeline(&self.pipeline);
                     pass.set_bind_group(0, &v.bind_group, &[]);
                     pass.draw(0..3, 0..1);
                 }
-                pass.set_viewport(0.0, 0.0, sw, sh, 0.0, 1.0);
+                pass.set_viewport(
+                    0.0,
+                    0.0,
+                    self.config.width as f32,
+                    self.config.height as f32,
+                    0.0,
+                    1.0,
+                );
             }
 
             if let Some((primitives, screen)) = &egui_frame {
@@ -1607,10 +2218,57 @@ impl Renderer {
             }
         }
 
+        if let Some(view) = &final_view {
+            let Some(bind_group) = &hdr_bind_group else {
+                unreachable!("HDR bind group missing");
+            };
+            let Some(pipeline) = &self.hdr_pipeline else {
+                unreachable!("HDR pipeline missing");
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hdr encode"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.set_viewport(
+                0.0,
+                0.0,
+                self.config.width as f32,
+                self.config.height as f32,
+                0.0,
+                1.0,
+            );
+            pass.draw(0..3, 0..1);
+        }
+
+        let capture_texture = if hdr_active {
+            let Some(source) = self.hdr_source.as_ref() else {
+                unreachable!("HDR source was just ensured");
+            };
+            &source.texture
+        } else {
+            let Some(texture) = surface_texture else {
+                unreachable!("render target exists without a surface frame");
+            };
+            texture
+        };
         let shot = self
             .screenshot
             .take()
-            .map(|p| (self.capture(&mut encoder, target), p));
+            .map(|p| (self.capture(&mut encoder, capture_texture), p));
         #[cfg(target_os = "linux")]
         let mut pending_dmabuf = self.pending_dmabuf.take();
         #[cfg(target_os = "linux")]

@@ -73,6 +73,10 @@ impl ProfileStore {
         result
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.profiles.is_empty()
+    }
+
     pub fn get(&self, key: &str) -> Option<&StreamProfile> {
         self.profiles.get(key)
     }

@@ -6,6 +6,7 @@ use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, Sense, Stroke,
     Ui, vec2,
 };
+use xcloud::account::AccountSummary;
 use xcloud::device_info::Resolution;
 use xcloud::stream::CodecPreference;
 
@@ -15,7 +16,8 @@ use super::style::{
     ACCENT, ACCENT_BRIGHT, BG_CARD, BG_CARD_HOVER, BG_SHELL, TEXT_DIM, paint_focus_ring,
 };
 use crate::settings::{
-    KeyAction, Keybinds, MouseMode, PresentPref, Preset, Settings, UI_SCALES, Upscaling,
+    FrameGeneration, HdrMode, KeyAction, Keybinds, MouseMode, PresentPref, Preset, ScalingMode,
+    Settings, UI_SCALES, Upscaling,
 };
 use crate::shared::MainMsg;
 use crate::update::{self, UpdateState};
@@ -208,6 +210,7 @@ fn big_button(ui: &mut Ui, text: &str) -> egui::Response {
 fn login(app: &mut App, ui: &mut Ui) {
     let mut action_login = false;
     let mut action_cancel = false;
+    let mut action_select: Option<String> = None;
     let mut open_url = None;
     let focus_reset = app.request_focus_reset;
     let login_scroll = egui::ScrollArea::vertical()
@@ -245,17 +248,67 @@ fn login(app: &mut App, ui: &mut Ui) {
         };
         match state {
             LoginState::Idle => {
-                let b = big_button(ui, "Sign in with Microsoft");
-                if focus_reset {
+                let mut focused = false;
+                if !app.accounts.is_empty() {
+                    ui.label(
+                        RichText::new("Saved accounts")
+                            .size(18.0)
+                            .strong()
+                            .color(TEXT_DIM),
+                    );
+                    ui.add_space(6.0);
+                    for entry in &app.accounts {
+                        let label = entry
+                            .gamertag
+                            .clone()
+                            .filter(|tag| !tag.is_empty())
+                            .unwrap_or_else(|| entry.id.clone());
+                        let b = big_button(ui, &label);
+                        if focus_reset && !focused {
+                            b.request_focus();
+                            focused = true;
+                        }
+                        if b.clicked() {
+                            action_select = Some(entry.id.clone());
+                        }
+                    }
+                    ui.add_space(8.0);
+                }
+                let login_label = if app.accounts.is_empty() {
+                    "Sign in with Microsoft"
+                } else {
+                    "Add or sign in with another account"
+                };
+                let b = big_button(ui, login_label);
+                if focus_reset && !focused {
                     b.request_focus();
                 }
                 if b.clicked() {
                     action_login = true;
                 }
+                if app.login_from_home {
+                    ui.add_space(8.0);
+                    let back = ui.add(egui::Button::new("Back").min_size(vec2(200.0, 44.0)));
+                    focus_scroll(ui, &back);
+                    if back.clicked() {
+                        action_cancel = true;
+                    }
+                }
             }
             LoginState::Requesting => {
                 busy(ui, app.settings.reduce_motion, 24.0);
                 ui.label("Contacting Microsoft…");
+                if app.login_from_home {
+                    ui.add_space(12.0);
+                    let cancel = ui.add(egui::Button::new("Cancel").min_size(vec2(200.0, 44.0)));
+                    focus_scroll(ui, &cancel);
+                    if focus_reset {
+                        cancel.request_focus();
+                    }
+                    if cancel.clicked() {
+                        action_cancel = true;
+                    }
+                }
             }
             LoginState::Code { code, qr } => {
                 ui.label(RichText::new("On your phone or computer, go to").size(18.0));
@@ -317,7 +370,7 @@ fn login(app: &mut App, ui: &mut Ui) {
                 if b.clicked() {
                     action_login = true;
                 }
-                if app.reauth_pending() {
+                if app.reauth_pending() || app.login_from_home {
                     let back = ui.add(egui::Button::new("Back").min_size(vec2(200.0, 44.0)));
                     focus_scroll(ui, &back);
                     if back.clicked() {
@@ -331,6 +384,10 @@ fn login(app: &mut App, ui: &mut Ui) {
     mask_scroll_edges(ui, &login_scroll, BG_SHELL);
     if let Some(url) = open_url {
         let _ = webbrowser::open(&url);
+    }
+    if let Some(id) = action_select {
+        app.switch_account(&id);
+        app.request_focus_reset = true;
     }
     if action_login {
         app.begin_login();
@@ -1010,6 +1067,11 @@ struct SettingsUi {
     reduce_motion: bool,
     changed: bool,
     region_changed: bool,
+    accounts: Vec<AccountSummary>,
+    current_account: Option<String>,
+    current_gamertag: Option<String>,
+    switch_account: Option<String>,
+    add_account: bool,
     sign_out: bool,
     reset_settings: bool,
     export_diagnostics: bool,
@@ -1211,6 +1273,21 @@ impl SettingsUi {
             let upscalers: Vec<(Upscaling, &str)> =
                 Upscaling::ALL.iter().map(|u| (*u, u.label())).collect();
             self.changed |= choice(ui, "Upscaling", &mut self.settings.upscaling, &upscalers);
+            let scalings: Vec<(ScalingMode, &str)> =
+                ScalingMode::ALL.iter().map(|s| (*s, s.label())).collect();
+            self.changed |= choice(ui, "Scaling", &mut self.settings.scaling, &scalings);
+            let hdrs: Vec<(HdrMode, &str)> = HdrMode::ALL.iter().map(|h| (*h, h.label())).collect();
+            self.changed |= choice(ui, "HDR output", &mut self.settings.hdr, &hdrs);
+            let frame_gen: Vec<(FrameGeneration, &str)> = FrameGeneration::ALL
+                .iter()
+                .map(|f| (*f, f.label()))
+                .collect();
+            self.changed |= choice(
+                ui,
+                "Frame generation",
+                &mut self.settings.frame_generation,
+                &frame_gen,
+            );
             if self.settings.upscaling == Upscaling::Fsr {
                 ui.label(
                     RichText::new(
@@ -1298,7 +1375,7 @@ impl SettingsUi {
                 self.settings.mouse_sensitivity = sensitivity as f32 / 100.0;
                 self.changed = true;
             }
-            #[cfg(not(any(target_os = "android", target_os = "macos")))]
+            #[cfg(not(target_os = "macos"))]
             {
                 self.changed |= choice(
                     ui,
@@ -1307,6 +1384,60 @@ impl SettingsUi {
                     &[(true, "On"), (false, "Off")],
                 );
             }
+            #[cfg(target_os = "android")]
+            {
+                use crate::settings::{GyroMode, TouchpadMode};
+                self.changed |= choice(
+                    ui,
+                    "On-screen touch gamepad",
+                    &mut self.settings.touch_gamepad,
+                    &[(true, "On"), (false, "Off")],
+                );
+                let gyros: Vec<(GyroMode, &str)> =
+                    GyroMode::ALL.iter().map(|g| (*g, g.label())).collect();
+                self.changed |= choice(ui, "Gyro aim", &mut self.settings.gyro, &gyros);
+                if self.settings.gyro != GyroMode::Off {
+                    let mut gyro = (self.settings.gyro_sensitivity * 100.0).round() as u32;
+                    if slider_u32(
+                        ui,
+                        "Gyro sensitivity",
+                        &mut gyro,
+                        10..=500,
+                        10,
+                        "%",
+                        "Scale gyroscope movement into the right stick or mouse.",
+                    ) {
+                        self.settings.gyro_sensitivity = gyro as f32 / 100.0;
+                        self.changed = true;
+                    }
+                }
+                let touchpads: Vec<(TouchpadMode, &str)> =
+                    TouchpadMode::ALL.iter().map(|t| (*t, t.label())).collect();
+                self.changed |= choice(
+                    ui,
+                    "Touchpad remap",
+                    &mut self.settings.touchpad,
+                    &touchpads,
+                );
+                self.changed |= choice(
+                    ui,
+                    "Picture-in-picture when leaving",
+                    &mut self.settings.pip_on_leave,
+                    &[(true, "On"), (false, "Off")],
+                );
+            }
+            self.changed |= choice(
+                ui,
+                "Adaptive resolution & bitrate",
+                &mut self.settings.adaptive_resolution,
+                &[(false, "Off"), (true, "On")],
+            );
+            self.changed |= choice(
+                ui,
+                "Voice chat microphone",
+                &mut self.settings.voice_chat,
+                &[(false, "Off"), (true, "On")],
+            );
             self.changed |= slider_u32(
                 ui,
                 "Audio buffer",
@@ -1398,11 +1529,54 @@ impl SettingsUi {
             if self.mock {
                 ui.label("Mock mode (no account).");
             } else {
-                let r = ui.add(egui::Button::new("Sign out").min_size(vec2(160.0, 38.0)));
-                focus_scroll(ui, &r);
-                if r.clicked() {
-                    self.sign_out = true;
+                if let Some(label) = self
+                    .current_gamertag
+                    .clone()
+                    .filter(|tag| !tag.is_empty())
+                    .or_else(|| self.current_account.clone())
+                {
+                    ui.label(RichText::new(label).size(18.0).strong());
                 }
+                if !self.accounts.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("Accounts")
+                            .size(15.0)
+                            .strong()
+                            .color(TEXT_DIM),
+                    );
+                    for entry in self.accounts.clone() {
+                        let label = entry
+                            .gamertag
+                            .clone()
+                            .filter(|tag| !tag.is_empty())
+                            .unwrap_or_else(|| entry.id.clone());
+                        let current = self.current_account.as_deref() == Some(entry.id.as_str());
+                        let r = ui.add(
+                            egui::Button::new(RichText::new(label).size(16.0))
+                                .selected(current)
+                                .min_size(vec2(200.0, 38.0)),
+                        );
+                        record_settings_row(ui, r.rect);
+                        focus_scroll(ui, &r);
+                        if r.clicked() && !current {
+                            self.switch_account = Some(entry.id);
+                        }
+                    }
+                }
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    let add = ui.add(egui::Button::new("Add account").min_size(vec2(160.0, 38.0)));
+                    focus_scroll(ui, &add);
+                    if add.clicked() {
+                        self.add_account = true;
+                    }
+                    let r = ui.add(egui::Button::new("Sign out").min_size(vec2(160.0, 38.0)));
+                    focus_scroll(ui, &r);
+                    if r.clicked() {
+                        self.sign_out = true;
+                    }
+                });
             }
             ui.add_space(8.0);
             ui.label(
@@ -1839,6 +2013,11 @@ fn settings(app: &mut App, ui: &mut Ui) {
         reduce_motion: app.settings.reduce_motion,
         changed: false,
         region_changed: false,
+        accounts: app.accounts.clone(),
+        current_account: app.account_id.clone(),
+        current_gamertag: app.gamertag.clone(),
+        switch_account: None,
+        add_account: false,
         sign_out: false,
         reset_settings: false,
         export_diagnostics: false,
@@ -1911,6 +2090,8 @@ fn settings(app: &mut App, ui: &mut Ui) {
         settings,
         changed,
         region_changed,
+        switch_account,
+        add_account,
         sign_out,
         reset_settings,
         export_diagnostics,
@@ -1950,6 +2131,12 @@ fn settings(app: &mut App, ui: &mut Ui) {
     }
     if export_diagnostics {
         app.export_diagnostics();
+    }
+    if let Some(id) = switch_account {
+        app.switch_account(&id);
+    }
+    if add_account {
+        app.begin_add_account();
     }
     if sign_out {
         app.sign_out();
@@ -2312,6 +2499,15 @@ fn streaming(app: &mut App, ui: &mut Ui) {
         settings_overlay(app, &ctx, screen);
         return;
     }
+    if app.settings.touch_gamepad
+        && app
+            .stream
+            .as_ref()
+            .is_some_and(|s| s.dialog.is_none() && !s.menu_open)
+        && let Some(overlay) = app.touch_overlay
+    {
+        draw_touch_gamepad(&ctx, screen, overlay);
+    }
 
     let mut action: Option<&'static str> = None;
     let mut dialog_answer = None;
@@ -2422,6 +2618,11 @@ fn streaming(app: &mut App, ui: &mut Ui) {
                                 && big_button(ui, "Toggle fullscreen").clicked()
                             {
                                 action = Some("fullscreen");
+                            }
+                            if cfg!(target_os = "android")
+                                && big_button(ui, "Picture-in-picture").clicked()
+                            {
+                                action = Some("pip");
                             }
                             if big_button(ui, "Request keyframe").clicked() {
                                 action = Some("keyframe");
@@ -2536,6 +2737,12 @@ fn streaming(app: &mut App, ui: &mut Ui) {
         Some("stats") => app.settings.show_stats = !app.settings.show_stats,
         Some("fullscreen") => {
             let _ = app.main_tx.send(MainMsg::ToggleFullscreen);
+        }
+        Some("pip") => {
+            if app.stream.as_ref().is_some_and(|s| s.menu_open) {
+                app.toggle_menu();
+            }
+            let _ = app.main_tx.send(MainMsg::EnterPip);
         }
         Some("keyframe") => {
             if let Some(sess) = app.stream.as_ref().and_then(|s| s.session.as_ref()) {
@@ -2663,6 +2870,112 @@ fn stats_lines(app: &App) -> Vec<String> {
     }
     lines.push(format!("gpu     {}", app.renderer_info));
     lines
+}
+
+fn draw_touch_gamepad(
+    ctx: &egui::Context,
+    screen: egui::Rect,
+    overlay: crate::touch_gamepad::TouchOverlay,
+) {
+    use crate::touch_gamepad::TouchRegion;
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("touch_gamepad"),
+    ));
+    let map_point = |p: crate::touch_gamepad::Point| {
+        egui::pos2(
+            screen.min.x + p.x * screen.width(),
+            screen.min.y + p.y * screen.height(),
+        )
+    };
+    let map_rect = |r: crate::touch_gamepad::Rect| {
+        egui::Rect::from_min_max(map_point(r.min), map_point(r.max))
+    };
+    let inactive = Color32::from_white_alpha(38);
+    let outline = Color32::from_white_alpha(110);
+    let active = Color32::from_rgba_unmultiplied(120, 235, 150, 120);
+    let button_bit = |region: TouchRegion| region.button_bit().unwrap_or(0);
+    for region in TouchRegion::ALL {
+        if region == TouchRegion::MousePad && overlay.layout.mouse_pad.is_none() {
+            continue;
+        }
+        let Some(bounds) = overlay.layout.region_rect(region) else {
+            continue;
+        };
+        let rect = map_rect(bounds);
+        let is_active = match region {
+            TouchRegion::LeftStick => overlay.left_stick.is_some(),
+            TouchRegion::RightStick => overlay.right_stick.is_some(),
+            TouchRegion::MousePad => overlay.mouse_pad.is_some(),
+            TouchRegion::Lt => overlay.gamepad.left_trigger > 0,
+            TouchRegion::Rt => overlay.gamepad.right_trigger > 0,
+            _ => overlay.gamepad.buttons & button_bit(region) != 0,
+        };
+        let fill = if is_active { active } else { inactive };
+        if region.is_pointer() {
+            let center = rect.center();
+            let radius = rect.width().min(rect.height()) * 0.5;
+            painter.circle_filled(center, radius, fill);
+            painter.circle_stroke(center, radius, Stroke::new(2.0, outline));
+            let active_pos = match region {
+                TouchRegion::LeftStick => overlay.left_stick,
+                TouchRegion::RightStick => overlay.right_stick,
+                TouchRegion::MousePad => overlay.mouse_pad,
+                _ => None,
+            };
+            if let Some(pos) = active_pos {
+                let point = map_point(pos);
+                let delta = point - center;
+                let offset = if delta.length() > radius {
+                    delta.normalized() * radius
+                } else {
+                    delta
+                };
+                let knob = center + offset;
+                painter.circle_filled(knob, radius * 0.36, Color32::from_white_alpha(170));
+                painter.circle_stroke(
+                    knob,
+                    radius * 0.36,
+                    Stroke::new(2.0, Color32::from_white_alpha(220)),
+                );
+            }
+        } else {
+            painter.rect_filled(rect, 12.0, fill);
+            painter.rect_stroke(
+                rect,
+                12.0,
+                Stroke::new(1.5, outline),
+                egui::StrokeKind::Inside,
+            );
+            let label = match region {
+                TouchRegion::FaceA => "A",
+                TouchRegion::FaceB => "B",
+                TouchRegion::FaceX => "X",
+                TouchRegion::FaceY => "Y",
+                TouchRegion::DpadUp => "▲",
+                TouchRegion::DpadDown => "▼",
+                TouchRegion::DpadLeft => "◀",
+                TouchRegion::DpadRight => "▶",
+                TouchRegion::Lt => "LT",
+                TouchRegion::Lb => "LB",
+                TouchRegion::Rt => "RT",
+                TouchRegion::Rb => "RB",
+                TouchRegion::Menu => "☰",
+                TouchRegion::View => "◫",
+                TouchRegion::Nexus => "X",
+                _ => "",
+            };
+            if !label.is_empty() {
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional((rect.height() * 0.42).clamp(12.0, 26.0)),
+                    Color32::from_white_alpha(230),
+                );
+            }
+        }
+    }
 }
 
 fn stats_overlay(app: &mut App, ctx: &egui::Context) {

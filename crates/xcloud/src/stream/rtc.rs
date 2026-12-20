@@ -8,7 +8,8 @@ use crossbeam_channel::{Receiver, unbounded};
 use mio::net::UdpSocket;
 use mio::{Events, Interest, Poll, Token, Waker};
 use str0m::channel::ChannelId;
-use str0m::media::{KeyframeRequestKind, MediaData, Mid};
+use str0m::format::Codec;
+use str0m::media::{Frequency, KeyframeRequestKind, MediaData, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
@@ -39,6 +40,7 @@ const MAX_GAMEPADS: usize = 4;
 const ICE_DISCONNECT_GRACE: Duration = Duration::from_secs(10);
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+const MIC_FRAME_TICKS: u64 = 960;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChannelKind {
@@ -447,6 +449,7 @@ struct Driver {
     epoch: Instant,
     video_size: (u32, u32),
     resolution_alias: &'static str,
+    bitrate_bps: Option<u32>,
 
     open: Vec<ChannelKind>,
     outbox: VecDeque<(ChannelKind, bool, Vec<u8>)>,
@@ -474,6 +477,8 @@ struct Driver {
 
     last_keyframe_request: Option<Instant>,
     keyframe_backoff: u32,
+    mic_time: u64,
+    mic_failure_logged: bool,
 
     stats: NetworkStats,
     last_video_stats: Option<(u64, Instant)>,
@@ -506,6 +511,7 @@ pub(crate) fn spawn(init: DriverInit) -> Result<(StreamHandle, std::thread::Join
         epoch,
         video_size: init.video_size,
         resolution_alias: init.resolution_alias,
+        bitrate_bps: None,
         open: Vec::new(),
         outbox: VecDeque::new(),
         handshake_done: false,
@@ -530,6 +536,8 @@ pub(crate) fn spawn(init: DriverInit) -> Result<(StreamHandle, std::thread::Join
         pending_mouse: Vec::new(),
         last_keyframe_request: None,
         keyframe_backoff: 0,
+        mic_time: 0,
+        mic_failure_logged: false,
         stats: NetworkStats::default(),
         last_video_stats: None,
         last_audio_stats: None,
@@ -809,10 +817,36 @@ impl Driver {
                 Command::Mouse(m) => {
                     self.pending_mouse.extend(m);
                 }
+                Command::MicAudio(data) => self.write_mic_audio(data),
                 Command::RequestKeyframe => {
                     self.keyframe_needed = true;
                     self.waiting_for_clean_frame = false;
                     self.schedule_keyframe(Instant::now());
+                }
+                Command::SetResolution(resolution) => {
+                    let alias = resolution.stream_alias();
+                    let changed = alias != self.resolution_alias;
+                    self.resolution_alias = alias;
+                    self.video_size = resolution.dimensions();
+                    if changed && self.handshake_done {
+                        self.send(
+                            ChannelKind::Control,
+                            false,
+                            messages::control_resolution(alias).into_bytes(),
+                        );
+                    }
+                }
+                Command::SetBitrate(bps) => {
+                    if self.bitrate_bps != Some(bps) {
+                        self.bitrate_bps = Some(bps);
+                        if self.handshake_done {
+                            self.send(
+                                ChannelKind::Control,
+                                false,
+                                messages::control_bitrate(bps).into_bytes(),
+                            );
+                        }
+                    }
                 }
                 Command::SetPlayout(ms) => {
                     self.playout.set_target(ms, Instant::now());
@@ -839,6 +873,43 @@ impl Driver {
             self.flush_input(false);
         }
         Ok(Some(self.drain()?))
+    }
+
+    fn write_mic_audio(&mut self, data: Vec<u8>) {
+        let timestamp = self.mic_time;
+        self.mic_time = self.mic_time.wrapping_add(MIC_FRAME_TICKS);
+        let now = Instant::now();
+        let outcome = if let Some(w) = self.rtc.writer(self.audio_mid) {
+            let pt = w
+                .payload_params()
+                .find(|p| p.spec().codec == Codec::Opus)
+                .map(|p| p.pt());
+            pt.map(|pt| {
+                w.write(
+                    pt,
+                    now,
+                    MediaTime::new(timestamp, Frequency::FORTY_EIGHT_KHZ),
+                    data,
+                )
+            })
+        } else {
+            None
+        };
+        match outcome {
+            Some(Ok(())) => self.mic_failure_logged = false,
+            Some(Err(e)) => {
+                if !self.mic_failure_logged {
+                    self.mic_failure_logged = true;
+                    tracing::warn!("microphone RTP write failed: {e}");
+                }
+            }
+            None => {
+                if !self.mic_failure_logged {
+                    self.mic_failure_logged = true;
+                    tracing::warn!("microphone audio dropped: no Opus RTP sender");
+                }
+            }
+        }
     }
 
     fn set_pad(&mut self, i: u8, state: GamepadState, at: Option<Instant>) -> bool {
@@ -1252,6 +1323,13 @@ impl Driver {
                     false,
                     messages::control_resolution(self.resolution_alias).into_bytes(),
                 );
+                if let Some(bps) = self.bitrate_bps {
+                    self.send(
+                        ChannelKind::Control,
+                        false,
+                        messages::control_bitrate(bps).into_bytes(),
+                    );
+                }
                 let ts = self.ms();
                 let meta = self.encoder.client_metadata(1, ts);
                 self.send(ChannelKind::Input, true, meta);

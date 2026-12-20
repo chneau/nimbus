@@ -179,6 +179,7 @@ fn run_session(
     let mut last_buttons = 0u16;
     let mut input_packets = 0u64;
     let mut metadata_frames = 0u64;
+    let mut client_audio_packets = 0u64;
     let mut last_report = Instant::now();
     let mut connected_at: Option<Instant> = None;
 
@@ -322,6 +323,19 @@ fn run_session(
                             _ => {}
                         }
                     }
+                    Event::MediaData(d) => {
+                        if Some(d.mid) == audio_mid {
+                            client_audio_packets += 1;
+                            if client_audio_packets == 1 || client_audio_packets.is_multiple_of(50)
+                            {
+                                tracing::info!(
+                                    packets = client_audio_packets,
+                                    bytes = d.data.len(),
+                                    "client audio"
+                                );
+                            }
+                        }
+                    }
                     Event::KeyframeRequest(_) => {
                         tracing::info!("PLI received");
                         if let Some(i) = (0..aus.len())
@@ -385,6 +399,7 @@ fn run_session(
                 frames = frame_no,
                 input_packets,
                 metadata_frames,
+                client_audio_packets,
                 "stats"
             );
         }

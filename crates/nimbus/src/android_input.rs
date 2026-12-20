@@ -6,7 +6,7 @@ use jni::objects::{JIntArray, JObject, JString, JValue, JValueOwned};
 use jni::{Env, JavaVM, jni_sig, jni_str};
 use parking_lot::Mutex;
 use winit::event_loop::EventLoopProxy;
-use winit::platform::android::activity::input::{Axis, InputEvent, KeyAction};
+use winit::platform::android::activity::input::{Axis, InputEvent, KeyAction, MotionAction};
 use winit::platform::android::activity::{InputStatus, set_input_hook};
 use xcloud::protocol::input::button;
 
@@ -15,6 +15,9 @@ use crate::shared::AppEvent;
 
 const SOURCE_GAMEPAD: u32 = 0x0000_0400;
 const SOURCE_JOYSTICK: u32 = 0x0100_0000;
+const SOURCE_TOUCHPAD: u32 = 0x0010_0008;
+const TOUCHPAD_AXIS_X: i32 = 0;
+const TOUCHPAD_AXIS_Y: i32 = 1;
 const KEY_BACK: i32 = 4;
 const KEY_A: i32 = 96;
 const KEY_B: i32 = 97;
@@ -106,6 +109,32 @@ struct Bridge {
 
 static PROXY: OnceLock<Mutex<Option<EventLoopProxy<AppEvent>>>> = OnceLock::new();
 static BRIDGE: LazyLock<Mutex<Bridge>> = LazyLock::new(|| Mutex::new(Bridge::default()));
+static TOUCHPAD_RANGES: LazyLock<Mutex<BTreeMap<i32, (f32, f32, f32, f32)>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+static SLOTS: LazyLock<Mutex<[Option<i32>; 4]>> = LazyLock::new(|| Mutex::new([None; 4]));
+
+pub(crate) fn slot_devices() -> [Option<i32>; 4] {
+    *SLOTS.lock()
+}
+
+fn assign_slot(device_id: i32) -> u8 {
+    let mut slots = SLOTS.lock();
+    if let Some(index) = slots.iter().position(|slot| *slot == Some(device_id)) {
+        return index as u8;
+    }
+    if let Some(index) = slots.iter().position(Option::is_none) {
+        slots[index] = Some(device_id);
+        return index as u8;
+    }
+    0
+}
+
+fn release_slot(device_id: i32) {
+    let mut slots = SLOTS.lock();
+    if let Some(slot) = slots.iter_mut().find(|slot| **slot == Some(device_id)) {
+        *slot = None;
+    }
+}
 
 fn set_proxy(proxy: EventLoopProxy<AppEvent>) {
     *PROXY.get_or_init(|| Mutex::new(None)).lock() = Some(proxy);
@@ -122,6 +151,7 @@ fn with_proxy(f: impl FnOnce(&EventLoopProxy<AppEvent>)) {
 
 pub fn spawn_reader(proxy: EventLoopProxy<AppEvent>) {
     set_proxy(proxy.clone());
+    crate::android_sensors::set_proxy(proxy.clone());
     set_input_hook(hook);
     std::thread::Builder::new()
         .name("android-gamepads".into())
@@ -158,6 +188,10 @@ fn motion_input(
     motion: &winit::platform::android::activity::input::MotionEvent<'_>,
 ) -> Option<InputStatus> {
     let source: u32 = motion.source().into();
+    if source & SOURCE_TOUCHPAD == SOURCE_TOUCHPAD {
+        touchpad_input(motion);
+        return Some(InputStatus::Handled);
+    }
     if source & SOURCE_JOYSTICK == 0 {
         return None;
     }
@@ -212,13 +246,14 @@ fn read_loop(proxy: EventLoopProxy<AppEvent>) {
             for (id, name) in &found {
                 if connected.insert(*id) {
                     forget_bridge(*id);
+                    let slot = assign_slot(*id);
                     send(
                         &proxy,
                         now,
                         PadEventKind::Connected {
                             id: *id as usize,
                             name: name.clone(),
-                            slot: 0,
+                            slot,
                         },
                     );
                 }
@@ -232,6 +267,8 @@ fn read_loop(proxy: EventLoopProxy<AppEvent>) {
             for id in removed {
                 connected.remove(&id);
                 forget_bridge(id);
+                release_slot(id);
+                TOUCHPAD_RANGES.lock().remove(&id);
                 send(&proxy, now, PadEventKind::Disconnected { id: id as usize });
             }
             let interval = if connected.is_empty() { 500 } else { 100 };
@@ -247,6 +284,76 @@ fn forget_bridge(id: i32) {
     BRIDGE.lock().pads.remove(&id);
 }
 
+fn touchpad_input(motion: &winit::platform::android::activity::input::MotionEvent<'_>) {
+    let action = motion.action();
+    match action {
+        MotionAction::ButtonPress | MotionAction::ButtonRelease => {
+            let down = matches!(action, MotionAction::ButtonPress);
+            with_proxy(|proxy| {
+                send(proxy, Instant::now(), PadEventKind::TouchpadClick { down });
+            });
+            return;
+        }
+        MotionAction::Up | MotionAction::Cancel => {
+            with_proxy(|proxy| {
+                send(proxy, Instant::now(), PadEventKind::TouchpadRelease);
+            });
+            return;
+        }
+        MotionAction::Down
+        | MotionAction::Move
+        | MotionAction::PointerDown
+        | MotionAction::PointerUp => {}
+        _ => return,
+    }
+    if motion.pointer_count() == 0 {
+        return;
+    }
+    let pointer = motion.pointer_at_index(0);
+    let raw_x = pointer.axis_value(Axis::X);
+    let raw_y = pointer.axis_value(Axis::Y);
+    let (min_x, max_x, min_y, max_y) = {
+        let ranges = TOUCHPAD_RANGES.lock();
+        ranges.get(&motion.device_id()).copied().unwrap_or_else(|| {
+            let max_x = if raw_x.abs() <= 1.0 { 1.0 } else { 1920.0 };
+            let max_y = if raw_y.abs() <= 1.0 { 1.0 } else { 1080.0 };
+            (0.0, max_x, 0.0, max_y)
+        })
+    };
+    let nx = if max_x > min_x {
+        (((raw_x - min_x) / (max_x - min_x)) * 2.0 - 1.0).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let ny = if max_y > min_y {
+        (((raw_y - min_y) / (max_y - min_y)) * 2.0 - 1.0).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let id = motion.device_id() as usize;
+    with_proxy(|proxy| {
+        let now = Instant::now();
+        send(
+            proxy,
+            now,
+            PadEventKind::Axis {
+                id,
+                axis: PadAxis::TouchpadX,
+                value: nx,
+            },
+        );
+        send(
+            proxy,
+            now,
+            PadEventKind::Axis {
+                id,
+                axis: PadAxis::TouchpadY,
+                value: ny,
+            },
+        );
+    });
+}
+
 fn read_devices(
     env: &mut Env,
     class: &jni::objects::JClass,
@@ -259,12 +366,12 @@ fn read_devices(
         }
         JIntArray::from_raw(env, object.as_raw() as jni::sys::jarray)
     };
-    let len = env.get_array_length(&ids)?;
-    if len <= 0 {
+    let len = ids.len(env)?;
+    if len == 0 {
         return Ok(Vec::new());
     }
-    let mut ids_buf = vec![0i32; len as usize];
-    env.get_int_array_region(&ids, 0, &mut ids_buf)?;
+    let mut ids_buf = vec![0i32; len];
+    ids.get_region(env, 0, &mut ids_buf)?;
     let mut out = Vec::new();
     for id in ids_buf {
         let device = env
@@ -282,6 +389,9 @@ fn read_devices(
             .call_method(&device, jni_str!("getSources"), jni_sig!("()I"), &[])?
             .i()
             .unwrap_or(0);
+        if (sources as u32) & SOURCE_TOUCHPAD == SOURCE_TOUCHPAD {
+            load_touchpad_range(env, &device, id, sources);
+        }
         let gamepad = sources & 0x0000_0401 == 0x0000_0401;
         let joystick = sources & 0x0100_0010 == 0x0100_0010;
         if !gamepad && !joystick {
@@ -293,15 +403,73 @@ fn read_devices(
     Ok(out)
 }
 
-fn device_name(env: &mut Env, device: &JObject) -> Option<String> {
-    let value = env
+fn motion_range(
+    env: &mut Env,
+    device: &JObject,
+    axis: i32,
+    source: i32,
+) -> jni::errors::Result<Option<(f32, f32)>> {
+    let range = env
         .call_method(
             device,
-            jni_str!("getName"),
-            jni_sig!("()Ljava/lang/String;"),
-            &[],
-        )
-        .ok()?;
+            jni_str!("getMotionRange"),
+            jni_sig!("(II)Landroid/view/InputDevice$MotionRange;"),
+            &[JValue::Int(axis), JValue::Int(source)],
+        )?
+        .l()?;
+    if range.is_null() {
+        return Ok(None);
+    }
+    let min = env
+        .call_method(&range, jni_str!("getMin"), jni_sig!("()F"), &[])?
+        .f()?;
+    let max = env
+        .call_method(&range, jni_str!("getMax"), jni_sig!("()F"), &[])?
+        .f()?;
+    Ok(Some((min, max)))
+}
+
+fn load_touchpad_range(env: &mut Env, device: &JObject, id: i32, source: i32) {
+    if TOUCHPAD_RANGES.lock().contains_key(&id) {
+        return;
+    }
+    let x = match motion_range(env, device, TOUCHPAD_AXIS_X, source) {
+        Ok(v) => v,
+        Err(error) => {
+            env.exception_clear();
+            tracing::warn!(%error, "touchpad X range unavailable");
+            None
+        }
+    };
+    let y = match motion_range(env, device, TOUCHPAD_AXIS_Y, source) {
+        Ok(v) => v,
+        Err(error) => {
+            env.exception_clear();
+            tracing::warn!(%error, "touchpad Y range unavailable");
+            None
+        }
+    };
+    if let (Some((min_x, max_x)), Some((min_y, max_y))) = (x, y) {
+        TOUCHPAD_RANGES
+            .lock()
+            .insert(id, (min_x, max_x, min_y, max_y));
+    }
+}
+
+fn device_name(env: &mut Env, device: &JObject) -> Option<String> {
+    let value = match env.call_method(
+        device,
+        jni_str!("getName"),
+        jni_sig!("()Ljava/lang/String;"),
+        &[],
+    ) {
+        Ok(value) => value,
+        Err(error) => {
+            env.exception_clear();
+            tracing::debug!(%error, "InputDevice.getName failed");
+            return None;
+        }
+    };
     let JValueOwned::Object(name) = value else {
         return None;
     };
@@ -309,7 +477,14 @@ fn device_name(env: &mut Env, device: &JObject) -> Option<String> {
         return None;
     }
     let name = unsafe { JString::from_raw(env, name.as_raw()) };
-    name.mutf8_chars(env).ok().map(String::from)
+    match name.mutf8_chars(env) {
+        Ok(name) => Some(String::from(name)),
+        Err(error) => {
+            env.exception_clear();
+            tracing::debug!(%error, "InputDevice.getName decode failed");
+            None
+        }
+    }
 }
 
 fn update_pad(device_id: i32, update: impl FnOnce(&mut BridgeState)) {

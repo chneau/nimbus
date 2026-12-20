@@ -23,6 +23,8 @@ pub enum MediaError {
     Init(String),
     #[error("decode: {0}")]
     Decode(String),
+    #[error("encode: {0}")]
+    Encode(String),
 }
 
 #[cfg(target_os = "linux")]

@@ -31,6 +31,115 @@ pub enum Upscaling {
     Fsr,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ScalingMode {
+    #[default]
+    Fit,
+    Stretch,
+    Crop,
+    Integer,
+}
+
+impl ScalingMode {
+    pub const ALL: [ScalingMode; 4] = [Self::Fit, Self::Stretch, Self::Crop, Self::Integer];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fit => "Fit (black bars)",
+            Self::Stretch => "Stretch",
+            Self::Crop => "Fill (crop edges)",
+            Self::Integer => "Integer scale",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum HdrMode {
+    #[default]
+    Off,
+    ToneMap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FrameGeneration {
+    #[default]
+    Off,
+    Blend,
+}
+
+impl FrameGeneration {
+    pub const ALL: [FrameGeneration; 2] = [Self::Off, Self::Blend];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Blend => "Smooth blend (experimental)",
+        }
+    }
+}
+
+impl HdrMode {
+    pub const ALL: [HdrMode; 2] = [Self::Off, Self::ToneMap];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off (SDR)",
+            Self::ToneMap => "HDR tone-mapped output",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum GyroMode {
+    #[default]
+    Off,
+    RightStick,
+    Mouse,
+}
+
+impl GyroMode {
+    pub const ALL: [GyroMode; 3] = [Self::Off, Self::RightStick, Self::Mouse];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::RightStick => "Right stick",
+            Self::Mouse => "Mouse",
+        }
+    }
+
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => Self::RightStick,
+            2 => Self::Mouse,
+            _ => Self::Off,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum TouchpadMode {
+    #[default]
+    Off,
+    RightStick,
+    Mouse,
+}
+
+impl TouchpadMode {
+    pub const ALL: [TouchpadMode; 3] = [Self::Off, Self::RightStick, Self::Mouse];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::RightStick => "Right stick",
+            Self::Mouse => "Mouse",
+        }
+    }
+
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => Self::RightStick,
+            2 => Self::Mouse,
+            _ => Self::Off,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum KeyAction {
     MoveUp,
@@ -262,6 +371,9 @@ pub struct Settings {
     pub present: PresentPref,
     pub sharpness: f32,
     pub upscaling: Upscaling,
+    pub scaling: ScalingMode,
+    pub hdr: HdrMode,
+    pub frame_generation: FrameGeneration,
     #[serde(default = "default_ui_scale")]
     pub ui_scale: f32,
     pub reduce_motion: bool,
@@ -272,6 +384,14 @@ pub struct Settings {
     pub audio_buffer_ms: u32,
     pub audio_offset_ms: u32,
     pub rumble: bool,
+    pub touch_gamepad: bool,
+    #[serde(default)]
+    pub pip_on_leave: bool,
+    pub gyro: GyroMode,
+    pub gyro_sensitivity: f32,
+    pub touchpad: TouchpadMode,
+    pub adaptive_resolution: bool,
+    pub voice_chat: bool,
     pub keyboard_mouse: bool,
     pub keyboard_native: bool,
     #[serde(default)]
@@ -305,6 +425,9 @@ impl Default for Settings {
                 0.35
             },
             upscaling: Upscaling::Off,
+            scaling: ScalingMode::Fit,
+            hdr: HdrMode::Off,
+            frame_generation: FrameGeneration::Off,
             ui_scale: 1.0,
             reduce_motion: false,
             show_stats: false,
@@ -314,6 +437,13 @@ impl Default for Settings {
             audio_buffer_ms: if cfg!(target_os = "android") { 60 } else { 40 },
             audio_offset_ms: 0,
             rumble: true,
+            touch_gamepad: cfg!(target_os = "android"),
+            pip_on_leave: cfg!(target_os = "android"),
+            gyro: GyroMode::Off,
+            gyro_sensitivity: 1.0,
+            touchpad: TouchpadMode::Off,
+            adaptive_resolution: false,
+            voice_chat: false,
             keyboard_mouse: false,
             keyboard_native: false,
             keybinds: Keybinds::default(),
@@ -388,6 +518,7 @@ impl Settings {
         self.audio_buffer_ms = self.audio_buffer_ms.clamp(10, 200);
         self.audio_offset_ms = self.audio_offset_ms.min(200);
         self.mouse_sensitivity = self.mouse_sensitivity.clamp(0.1, 5.0);
+        self.gyro_sensitivity = self.gyro_sensitivity.clamp(0.1, 5.0);
         self.deadzone = self.deadzone.clamp(0.0, 0.5);
         self.sharpness = self.sharpness.clamp(0.0, 1.0);
         if !UI_SCALES.iter().any(|s| (s - self.ui_scale).abs() < 0.001) {
@@ -486,5 +617,37 @@ impl Paths {
 
     pub fn profiles(&self) -> PathBuf {
         self.config_dir.join("profiles.json")
+    }
+
+    pub fn accounts_dir(&self) -> PathBuf {
+        self.config_dir.join("accounts")
+    }
+
+    pub fn accounts_index(&self) -> PathBuf {
+        self.accounts_dir().join("index.json")
+    }
+
+    pub fn account_dir(&self, id: &str) -> PathBuf {
+        self.accounts_dir().join(id)
+    }
+
+    pub fn account_token(&self, id: &str) -> PathBuf {
+        self.account_dir(id).join("account.json")
+    }
+
+    pub fn account_settings(&self, id: &str) -> PathBuf {
+        self.account_dir(id).join("settings.json")
+    }
+
+    pub fn account_profiles(&self, id: &str) -> PathBuf {
+        self.account_dir(id).join("profiles.json")
+    }
+
+    pub fn legacy_account(&self) -> PathBuf {
+        self.account()
+    }
+
+    pub fn default_profiles(&self) -> PathBuf {
+        self.profiles()
     }
 }
