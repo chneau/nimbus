@@ -1075,6 +1075,7 @@ struct SettingsUi {
     sign_out: bool,
     reset_settings: bool,
     export_diagnostics: bool,
+    create_issue: bool,
     check_updates: bool,
     prepare_update: bool,
     install_update: bool,
@@ -1502,6 +1503,12 @@ impl SettingsUi {
                 focus_scroll(ui, &export);
                 if export.clicked() {
                     self.export_diagnostics = true;
+                }
+                let issue =
+                    ui.add(egui::Button::new("Create GitHub issue").min_size(vec2(200.0, 38.0)));
+                focus_scroll(ui, &issue);
+                if issue.clicked() {
+                    self.create_issue = true;
                 }
             });
             ui.add(
@@ -2022,6 +2029,7 @@ fn settings(app: &mut App, ui: &mut Ui) {
         sign_out: false,
         reset_settings: false,
         export_diagnostics: false,
+        create_issue: false,
         check_updates: false,
         prepare_update: false,
         install_update: false,
@@ -2096,6 +2104,7 @@ fn settings(app: &mut App, ui: &mut Ui) {
         sign_out,
         reset_settings,
         export_diagnostics,
+        create_issue,
         check_updates,
         prepare_update,
         install_update,
@@ -2132,6 +2141,9 @@ fn settings(app: &mut App, ui: &mut Ui) {
     }
     if export_diagnostics {
         app.export_diagnostics();
+    }
+    if create_issue {
+        app.prepare_issue();
     }
     if let Some(id) = switch_account {
         app.switch_account(&id);

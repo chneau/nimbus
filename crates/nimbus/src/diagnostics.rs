@@ -11,11 +11,14 @@ use parking_lot::Mutex;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
 
+use crate::doctor::Report as DoctorReport;
 use crate::settings::{Paths, Settings};
 use crate::update::{BUILD_COMMIT, BUILD_DATE, BUILD_TAG, VERSION};
 
 const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_BUNDLE_LOG: usize = 2 * 1024 * 1024;
+const MAX_ISSUE_LOG: usize = 4096;
+const ISSUE_URL: &str = "https://github.com/chneau/nimbus/issues/new";
 const MAX_DISK_IMAGES: usize = 256;
 const MAX_DISK_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -196,33 +199,153 @@ pub fn report_fatal(error: &str, paths: &Paths) {
     );
 }
 
+fn tail_text(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut start = text.len() - max;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    &text[start..]
+}
+
+fn controller_summary(gamepads: &[(u8, String)]) -> String {
+    let pads = gamepads
+        .iter()
+        .map(|(slot, name)| format!("P{} {name}", slot + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if pads.is_empty() { "none".into() } else { pads }
+}
+
+fn doctor_summary(report: Option<&DoctorReport>) -> String {
+    let Some(report) = report else {
+        return "not scanned".into();
+    };
+    let os = if report.os.steamos {
+        format!(
+            "SteamOS {} · build {} · {} channel · update {}",
+            report.os.version.as_deref().unwrap_or("unknown"),
+            report.os.build.as_deref().unwrap_or("unknown"),
+            report.os.branch.as_deref().unwrap_or("unknown"),
+            report.os.update_status.as_deref().unwrap_or("unknown")
+        )
+    } else {
+        format!("non-SteamOS ({})", std::env::consts::OS)
+    };
+    let wifi = match &report.wifi.error {
+        Some(error) => format!("unavailable ({error})"),
+        None => format!(
+            "device {} · bssid {} · pinned {} · power_save {}",
+            report.wifi.device.as_deref().unwrap_or("unknown"),
+            report.wifi.bssid.as_deref().unwrap_or("unknown"),
+            report.wifi.pinned.as_deref().unwrap_or("none"),
+            report
+                .wifi
+                .power_save
+                .map_or("unknown".to_owned(), |on| if on { "on" } else { "off" }
+                    .to_owned())
+        ),
+    };
+    format!("os: {os}\nwifi: {wifi}")
+}
+
+fn bundle_text(
+    settings: &Settings,
+    renderer: &str,
+    gamepads: &[(u8, String)],
+    stream: &str,
+    doctor: Option<&DoctorReport>,
+    log: &str,
+) -> String {
+    let settings = serde_json::to_string_pretty(settings).unwrap_or_else(|_| "unavailable".into());
+    let pads = controller_summary(gamepads);
+    let doctor = doctor_summary(doctor);
+    format!(
+        "Nimbus diagnostics\nversion: {VERSION}\nbuild: {BUILD_TAG}\ncommit: {BUILD_COMMIT}\ndate: {BUILD_DATE}\nplatform: {} {}\nrenderer: {renderer}\ncontrollers: {pads}\n\ndoctor\n{doctor}\n\nstream\n{stream}\n\nsettings.json\n{settings}\n\nlog\n{log}\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
+}
+
+fn write_bundle(
+    paths: &Paths,
+    settings: &Settings,
+    renderer: &str,
+    gamepads: &[(u8, String)],
+    stream: &str,
+    doctor: Option<&DoctorReport>,
+) -> io::Result<(PathBuf, String)> {
+    let dir = paths.diagnostics();
+    fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("nimbus-diagnostics-{}.txt", timestamp()));
+    let log = fs::read(paths.logs().join("nimbus.log"))
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
+    let bundle = bundle_text(
+        settings,
+        renderer,
+        gamepads,
+        stream,
+        doctor,
+        tail_text(&log, MAX_BUNDLE_LOG),
+    );
+    fs::write(&path, bundle)?;
+    Ok((path, log))
+}
+
 pub fn export_bundle(
     paths: &Paths,
     settings: &Settings,
     renderer: &str,
     gamepads: &[(u8, String)],
     stream: &str,
+    doctor: Option<&DoctorReport>,
 ) -> io::Result<PathBuf> {
-    let dir = paths.diagnostics();
-    fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("nimbus-diagnostics-{}.txt", timestamp()));
-    let log = fs::read(paths.logs().join("nimbus.log")).unwrap_or_default();
-    let log_start = log.len().saturating_sub(MAX_BUNDLE_LOG);
-    let log = String::from_utf8_lossy(&log[log_start..]);
-    let settings = serde_json::to_string_pretty(settings).unwrap_or_else(|_| "unavailable".into());
-    let pads = gamepads
-        .iter()
-        .map(|(slot, name)| format!("P{} {name}", slot + 1))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let bundle = format!(
-        "Nimbus diagnostics\nversion: {VERSION}\nbuild: {BUILD_TAG}\ncommit: {BUILD_COMMIT}\ndate: {BUILD_DATE}\nplatform: {} {}\nrenderer: {renderer}\ncontrollers: {}\n\nstream\n{stream}\n\nsettings.json\n{settings}\n\nlog\n{log}\n",
+    write_bundle(paths, settings, renderer, gamepads, stream, doctor).map(|(path, _)| path)
+}
+
+pub fn prepare_issue(
+    paths: &Paths,
+    settings: &Settings,
+    renderer: &str,
+    gamepads: &[(u8, String)],
+    stream: &str,
+    doctor: Option<&DoctorReport>,
+) -> io::Result<(PathBuf, String)> {
+    let (path, log) = write_bundle(paths, settings, renderer, gamepads, stream, doctor)?;
+    let settings_json =
+        serde_json::to_string_pretty(settings).unwrap_or_else(|_| "unavailable".into());
+    let title = format!(
+        "Bug report: Nimbus {} on {} ({})",
+        VERSION,
+        std::env::consts::OS,
+        BUILD_COMMIT
+    );
+    let body = format!(
+        "## What happened\n\n<!-- Describe the bug, what you expected, and how to reproduce it. -->\n\n## Environment\n\n- Nimbus: {} · build {} · commit {} · {}\n- Platform: {} {}\n- Renderer: {}\n- Controllers:\n```text\n{}\n```\n- Stream:\n```text\n{}\n```\n- Doctor:\n```text\n{}\n```\n\n## Settings\n\n```json\n{}\n```\n\n## Recent logs\n\n<details>\n<summary>Last {} KiB of nimbus.log</summary>\n\n~~~~text\n{}\n~~~~\n\n</details>\n\nFull diagnostics bundle saved locally; attach it to this issue if possible.\n",
+        VERSION,
+        BUILD_TAG,
+        BUILD_COMMIT,
+        BUILD_DATE,
         std::env::consts::OS,
         std::env::consts::ARCH,
-        if pads.is_empty() { "none".into() } else { pads }
+        renderer,
+        controller_summary(gamepads),
+        stream,
+        doctor_summary(doctor),
+        settings_json,
+        MAX_ISSUE_LOG / 1024,
+        tail_text(&log, MAX_ISSUE_LOG)
     );
-    fs::write(&path, bundle)?;
-    Ok(path)
+    let Ok(mut url) = url::Url::parse(ISSUE_URL) else {
+        return Ok((path, ISSUE_URL.to_owned()));
+    };
+    url.query_pairs_mut()
+        .append_pair("title", &title)
+        .append_pair("body", &body);
+    Ok((path, url.to_string()))
 }
 
 pub fn prune_image_cache(dir: &std::path::Path) {

@@ -169,6 +169,7 @@ pub enum Backend {
     StreamStarted(u64, Result<StreamSession, StreamFailure>),
     AuthExpired(u64),
     Diagnostics(Result<PathBuf, String>),
+    IssueDraft(Result<(PathBuf, String), String>),
     DoctorReport(Result<doctor::Report, String>),
     DoctorAction(DoctorAction, Result<(String, doctor::Report), String>),
     UpdateChecked(Result<Option<Release>, String>),
@@ -1972,13 +1973,8 @@ impl App {
         });
     }
 
-    pub fn export_diagnostics(&mut self) {
-        let paths = self.paths.clone();
-        let settings = self.settings.clone();
-        let renderer = self.renderer_info.clone();
-        let pads = self.gamepads.clone();
-        let stream = self
-            .stream
+    fn stream_summary(&self) -> String {
+        self.stream
             .as_ref()
             .map(|s| {
                 format!(
@@ -1998,18 +1994,68 @@ impl App {
                     profiles_label(&s.h264_profiles),
                 )
             })
-            .unwrap_or_else(|| "none".into());
+            .unwrap_or_else(|| "none".into())
+    }
+
+    fn current_doctor(&self) -> Option<doctor::Report> {
+        match &self.doctor.report {
+            Load::Loaded(report) => Some(report.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn export_diagnostics(&mut self) {
+        let paths = self.paths.clone();
+        let settings = self.settings.clone();
+        let renderer = self.renderer_info.clone();
+        let pads = self.gamepads.clone();
+        let stream = self.stream_summary();
+        let doctor = self.current_doctor();
         let tx = self.backend_tx.clone();
         let wake = self.images.waker();
         self.rt.spawn_blocking(move || {
-            let result =
-                crate::diagnostics::export_bundle(&paths, &settings, &renderer, &pads, &stream)
-                    .map_err(|e| e.to_string());
+            let result = crate::diagnostics::export_bundle(
+                &paths,
+                &settings,
+                &renderer,
+                &pads,
+                &stream,
+                doctor.as_ref(),
+            )
+            .map_err(|e| e.to_string());
             if tx.send(Backend::Diagnostics(result)).is_err() {
                 tracing::warn!("diagnostics result dropped");
             }
             if wake.try_send(()).is_err() {
                 tracing::warn!("diagnostics wake dropped");
+            }
+        });
+    }
+
+    pub fn prepare_issue(&mut self) {
+        let paths = self.paths.clone();
+        let settings = self.settings.clone();
+        let renderer = self.renderer_info.clone();
+        let pads = self.gamepads.clone();
+        let stream = self.stream_summary();
+        let doctor = self.current_doctor();
+        let tx = self.backend_tx.clone();
+        let wake = self.images.waker();
+        self.rt.spawn_blocking(move || {
+            let result = crate::diagnostics::prepare_issue(
+                &paths,
+                &settings,
+                &renderer,
+                &pads,
+                &stream,
+                doctor.as_ref(),
+            )
+            .map_err(|e| e.to_string());
+            if tx.send(Backend::IssueDraft(result)).is_err() {
+                tracing::warn!("issue draft dropped");
+            }
+            if wake.try_send(()).is_err() {
+                tracing::warn!("issue wake dropped");
             }
         });
     }
@@ -2203,6 +2249,25 @@ impl App {
                 Err(e) => {
                     tracing::warn!("diagnostics export failed: {e}");
                     self.toast(format!("Could not export diagnostics: {e}"));
+                }
+            },
+            Backend::IssueDraft(result) => match result {
+                Ok((path, url)) => match webbrowser::open(&url) {
+                    Ok(()) => self.toast(format!(
+                        "Opened GitHub issue form; diagnostics saved to {}",
+                        path.display()
+                    )),
+                    Err(e) => {
+                        tracing::warn!(%e, "cannot open issue form");
+                        self.toast(format!(
+                            "Diagnostics saved to {}; could not open browser: {e}",
+                            path.display()
+                        ));
+                    }
+                },
+                Err(e) => {
+                    tracing::warn!("issue draft failed: {e}");
+                    self.toast(format!("Could not prepare issue: {e}"));
                 }
             },
             Backend::UpdateChecked(result) => {

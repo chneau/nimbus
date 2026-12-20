@@ -425,7 +425,7 @@ Debug environment variables:
 | `NIMBUS_PLAYOUT_MS=<ms>` | target playout buffer, 0 disables it (default 50 on desktop, 0 on Android) |
 | `RUST_LOG=info,nimbus=debug,xcloud=debug` | verbose stream, keyframe and protocol logging |
 
-Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and session IDs. A rotating log is written to the platform config directory under `logs/nimbus.log`; Settings → Export diagnostics writes the settings, renderer, controllers and recent log to a text bundle in `diagnostics/`. Panics are written to `logs/panic-<timestamp>.log` with the message and backtrace.
+Logging redacts auth tokens, HTTP bodies, SDP/ICE candidate contents, and session IDs. A rotating log is written to the platform config directory under `logs/nimbus.log`; Settings → Export diagnostics writes the settings, renderer, controllers and recent log to a text bundle in `diagnostics/`. Settings → Create GitHub issue opens a prefilled issue with version, build date, platform, renderer, controllers, stream stats, settings, doctor report and recent logs, and saves the full diagnostics bundle locally. Panics are written to `logs/panic-<timestamp>.log` with the message and backtrace.
 
 ## Settings
 
