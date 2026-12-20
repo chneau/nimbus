@@ -4,7 +4,7 @@ members = ["crates/xcloud", "crates/media", "crates/nimbus"]
 exclude = ["vendor/android-activity"]
 
 [workspace.package]
-version = "1.0.9"
+version = "1.0.10"
 edition = "2024"
 license = "MIT"
 
