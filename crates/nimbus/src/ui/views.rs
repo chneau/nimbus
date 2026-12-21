@@ -478,6 +478,20 @@ fn section_title(ui: &mut Ui, text: &str) {
 }
 
 fn consoles(app: &mut App, ui: &mut Ui) {
+    let content_width = ui.available_width().min(1180.0);
+    let left = ((ui.available_width() - content_width) * 0.5).max(0.0);
+    let height = ui.available_height();
+    ui.horizontal(|ui| {
+        ui.add_space(left);
+        ui.allocate_ui_with_layout(
+            vec2(content_width, height),
+            Layout::top_down(Align::LEFT),
+            |ui| consoles_content(app, ui),
+        );
+    });
+}
+
+fn consoles_content(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         section_title(ui, "Remote play");
         let empty = !matches!(&app.consoles, Load::Loaded(l) if !l.is_empty());
@@ -536,11 +550,12 @@ fn consoles(app: &mut App, ui: &mut Ui) {
                 }
                 Load::Loaded(list) => {
                     let focus_reset = app.request_focus_reset;
+                    let card_width = ((ui.available_width() - 18.0) / 2.0).clamp(300.0, 420.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(18.0, 18.0);
                         for (i, c) in list.iter().enumerate() {
                             let (rect, resp) =
-                                ui.allocate_exact_size(vec2(340.0, 190.0), Sense::click());
+                                ui.allocate_exact_size(vec2(card_width, 190.0), Sense::click());
                             let resp = resp.on_hover_text(&c.device_name);
                             if i == 0 && focus_reset {
                                 resp.request_focus();
@@ -549,71 +564,7 @@ fn consoles(app: &mut App, ui: &mut Ui) {
                                 focus_scroll_rect(ui, rect);
                             }
                             let focused = resp.has_focus() || resp.hovered();
-                            let p = ui.painter();
-                            p.rect_filled(rect, 14.0, if focused { BG_CARD_HOVER } else { BG_CARD });
-                            if resp.has_focus() {
-                                paint_focus_ring(p, rect, 14.0);
-                            }
-                            let x = rect.left() + 22.0;
-                            let name_rect = egui::Rect::from_min_size(
-                                egui::pos2(x, rect.top() + 22.0),
-                                vec2(rect.width() - 44.0, 32.0),
-                            );
-                            let max_name_w = name_rect.width();
-                            let mut name_font = 26.0;
-                            let mut name = p.layout_no_wrap(
-                                c.device_name.clone(),
-                                FontId::proportional(name_font),
-                                Color32::WHITE,
-                            );
-                            if name.size().x > max_name_w {
-                                name_font =
-                                    (name_font * max_name_w / name.size().x).clamp(16.0, 26.0);
-                                name = p.layout_no_wrap(
-                                    c.device_name.clone(),
-                                    FontId::proportional(name_font),
-                                    Color32::WHITE,
-                                );
-                            }
-                            p.with_clip_rect(name_rect).galley(
-                                name_rect.min,
-                                name,
-                                Color32::WHITE,
-                            );
-                            p.text(
-                                egui::pos2(x, rect.top() + 60.0),
-                                Align2::LEFT_TOP,
-                                c.pretty_type(),
-                                FontId::proportional(17.0),
-                                TEXT_DIM,
-                            );
-                            let (dot, state) = if c.is_on() {
-                                (ACCENT_BRIGHT, "On")
-                            } else if c.power_state.eq_ignore_ascii_case("ConnectedStandby") {
-                                (Color32::from_rgb(240, 190, 60), "Sleeping (will wake up)")
-                            } else {
-                                (TEXT_DIM, c.power_state.as_str())
-                            };
-                            p.circle_filled(egui::pos2(x + 6.0, rect.top() + 100.0), 6.0, dot);
-                            p.text(
-                                egui::pos2(x + 20.0, rect.top() + 100.0),
-                                Align2::LEFT_CENTER,
-                                state,
-                                FontId::proportional(16.0),
-                                Color32::from_gray(210),
-                            );
-                            let btn = egui::Rect::from_min_size(
-                                egui::pos2(x, rect.bottom() - 56.0),
-                                vec2(rect.width() - 44.0, 38.0),
-                            );
-                            p.rect_filled(btn, 19.0, ACCENT);
-                            p.text(
-                                btn.center(),
-                                Align2::CENTER_CENTER,
-                                "Play remotely",
-                                FontId::proportional(18.0),
-                                Color32::WHITE,
-                            );
+                            paint_console_card(ui.painter(), rect, c, focused, resp.has_focus());
                             if resp.clicked() {
                                 start = Some(StreamTarget::Home {
                                     server_id: c.server_id.clone(),
@@ -628,6 +579,75 @@ fn consoles(app: &mut App, ui: &mut Ui) {
     if let Some(t) = start {
         app.start_stream(t);
     }
+}
+
+fn paint_console_card(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    c: &xcloud::api::Console,
+    focused: bool,
+    keyboard_focus: bool,
+) {
+    p.rect_filled(rect, 14.0, if focused { BG_CARD_HOVER } else { BG_CARD });
+    if keyboard_focus {
+        paint_focus_ring(p, rect, 14.0);
+    }
+    let x = rect.left() + 22.0;
+    let name_rect = egui::Rect::from_min_size(
+        egui::pos2(x, rect.top() + 22.0),
+        vec2(rect.width() - 44.0, 32.0),
+    );
+    let max_name_w = name_rect.width();
+    let mut name_font = 26.0;
+    let mut name = p.layout_no_wrap(
+        c.device_name.clone(),
+        FontId::proportional(name_font),
+        Color32::WHITE,
+    );
+    if name.size().x > max_name_w {
+        name_font = (name_font * max_name_w / name.size().x).clamp(16.0, 26.0);
+        name = p.layout_no_wrap(
+            c.device_name.clone(),
+            FontId::proportional(name_font),
+            Color32::WHITE,
+        );
+    }
+    p.with_clip_rect(name_rect)
+        .galley(name_rect.min, name, Color32::WHITE);
+    p.text(
+        egui::pos2(x, rect.top() + 60.0),
+        Align2::LEFT_TOP,
+        c.pretty_type(),
+        FontId::proportional(17.0),
+        TEXT_DIM,
+    );
+    let (dot, state) = if c.is_on() {
+        (ACCENT_BRIGHT, "On")
+    } else if c.power_state.eq_ignore_ascii_case("ConnectedStandby") {
+        (Color32::from_rgb(240, 190, 60), "Sleeping (will wake up)")
+    } else {
+        (TEXT_DIM, c.power_state.as_str())
+    };
+    p.circle_filled(egui::pos2(x + 6.0, rect.top() + 100.0), 6.0, dot);
+    p.text(
+        egui::pos2(x + 20.0, rect.top() + 100.0),
+        Align2::LEFT_CENTER,
+        state,
+        FontId::proportional(16.0),
+        Color32::from_gray(210),
+    );
+    let btn = egui::Rect::from_min_size(
+        egui::pos2(x, rect.bottom() - 56.0),
+        vec2(rect.width() - 44.0, 38.0),
+    );
+    p.rect_filled(btn, 19.0, ACCENT);
+    p.text(
+        btn.center(),
+        Align2::CENTER_CENTER,
+        "Play remotely",
+        FontId::proportional(18.0),
+        Color32::WHITE,
+    );
 }
 
 fn game_tile(
