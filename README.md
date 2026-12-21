@@ -31,7 +31,9 @@ curl -fsSL https://cdn.jsdelivr.net/gh/chneau/nimbus@main/scripts/install-deck.s
 
 Close Steam before installing on a Steam Deck. The installer detects the host
 architecture and selects `nimbus-linux-x86_64.tar.gz` or
-`nimbus-linux-aarch64.tar.gz`.
+`nimbus-linux-aarch64.tar.gz`, refreshes the icon, desktop entry and Steam
+library artwork for the shortcut, and keeps the three newest
+`nimbus.bak-*` binary backups.
 
 **Windows x86_64**
 
@@ -72,8 +74,10 @@ debug-signed unless all four `NIMBUS_ANDROID_KEYSTORE_PATH`,
 corresponding repository secrets are configured.
 
 The macOS installer uses `/Applications` when writable, otherwise
-`~/Applications`. Windows installs under `%LOCALAPPDATA%\Nimbus` and creates a
-Start Menu shortcut.
+`~/Applications`. Windows installs under `%LOCALAPPDATA%\Nimbus`, creates a
+Start Menu shortcut, and keeps the three newest `nimbus.bak-*` backups.
+Android uses an adaptive launcher icon (with a themed monochrome layer on
+Android 13+) and a versionCode derived from the Cargo version.
 
 ## Why it's better than a browser-based client
 
@@ -380,10 +384,12 @@ path.
 ### Steam Deck installer details
 
 The Deck installer installs `~/Applications/nimbus`, the icon and desktop
-entry, verifies the release checksum, and adds a Nimbus non-Steam shortcut to
-the active Steam user. If Steam is open, close it and rerun; or use
-`--stop-steam` to shut Steam down first. Other flags: `--version TAG`,
-`--no-shortcut`, `--prefix DIR`.
+entry, verifies the selected release asset against `SHA256SUMS`, adds a Nimbus
+non-Steam shortcut to the active Steam user and installs the matching Steam
+grid artwork (`hero`, `header`, `poster`, `logo`). It backs up the previous
+binary and prunes older `nimbus.bak-*` files to the three newest. If Steam is
+open, close it and rerun; or use `--stop-steam` to shut Steam down first. Other
+flags: `--version TAG`, `--no-shortcut`, `--prefix DIR`.
 
 `mise run deck:build` (needs Docker, e.g. OrbStack / Docker Desktop) builds in
 an Ubuntu 22.04 container (glibc 2.35), using the same mise toolchain plus a
@@ -505,7 +511,7 @@ crates/media    H.264 decoding (VideoToolbox + zero-copy Metal on Mac, FFmpeg/VA
 crates/nimbus   the app: winit window, gilrs controllers, cpal audio, wgpu renderer,
                 egui UI
 packaging/      macOS .app / DMG / release scripts, Linux/Steam Deck Docker build,
-                Windows ZIP/release scripts
+                Windows ZIP/release scripts, Android project, Steam grid artwork
 ```
 
 Threads: **main** (winit events; keyboard + controller state → network
@@ -516,7 +522,8 @@ and two tokio workers for HTTP.
 
 ```
 mise.toml       toolchains, FFMPEG_DIR, tasks
-scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mock.sh
+scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, install-macos.sh,
+                install-windows.ps1, mock-media.sh, mock.sh
 ```
 
 ## Status and limitations
@@ -540,10 +547,13 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
 * Settings → About & updates shows the build tag and commit. Manual checks read the latest `vMAJOR.MINOR.PATCH` GitHub release, verify `SHA256SUMS`, and only replace the current install after explicit confirmation; the running stream is never restarted. Linux/Steam Deck replaces `~/Applications/nimbus`; Windows replaces the running `nimbus.exe`. Arriving builds take effect at the next launch. Release notes open in the browser.
 * Motion flow estimates a block motion field with RGB matching and spatial
   flow-consistency checks, reducing warps around occluded or independently
-  moving regions; it is still block-based rather than full optical flow. HDR output
-  maps SDR white to 350 nits for PQ and 75% HLG signal and expands chroma, but
-  true HDR/10-bit stream decoding remains unsupported because xCloud sends
-  8-bit SDR H.264. Apple MetalFX/ML super-resolution and native
+  moving regions; it is still block-based rather than full optical flow. Pacing
+  follows the detected display refresh interval and stops extrapolating when
+  source frames go stale, but it is wall-clock scheduled rather than
+  vblank-synchronized and refresh-rate changes require restarting the stream.
+  HDR output maps SDR white to 350 nits for PQ and 75% HLG signal and expands
+  chroma, but true HDR/10-bit stream decoding remains unsupported because xCloud
+  sends 8-bit SDR H.264. Apple MetalFX/ML super-resolution and native
   gyro/touchpad passthrough (both gyro and touchpad are remapped client-side)
   are not implemented. Desktop discovery is limited to X11 on Linux; the
   compact always-on-top overlay is available in the in-stream menu.
@@ -580,8 +590,14 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
 * The pure-Rust VA-API option (`cros-codecs`) holds decoded frames until its
   reference buffer fills (up to ~4 frames, ~67 ms at 1080p60), so switching
   needs a patched low-latency output path and validation on real Deck hardware.
+* CI builds Linux x86_64/arm64, Windows x86_64, macOS arm64 DMG and Android
+  arm64 artifacts. Windows builds are unsigned (SmartScreen may warn). macOS
+  builds are ad-hoc signed and not notarized, so Gatekeeper requires the
+  documented installer or right-click Open. Android APKs are debug-signed
+  unless the four keystore secrets are configured; a release-signed APK
+  requires uninstalling the debug build once because the signing keys differ.
 * Possible next steps: validate the zero-copy VA-API → Vulkan path on Deck
   hardware, Apple MetalFX/ML super-resolution, true HDR stream support,
-  Flatpak packaging.
+  Flatpak packaging, code signing and notarization.
 
 Not affiliated with Microsoft. Xbox is a trademark of Microsoft Corporation.
