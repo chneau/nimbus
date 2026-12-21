@@ -1342,12 +1342,49 @@ impl SettingsUi {
             #[cfg(target_os = "android")]
             {
                 use crate::settings::{GyroMode, TouchpadMode};
+                use crate::touch_gamepad::TouchLayoutPreset;
                 self.changed |= choice(
                     ui,
                     "On-screen touch gamepad",
                     &mut self.settings.touch_gamepad,
                     &[(true, "On"), (false, "Off")],
                 );
+                let touch_layouts: Vec<(TouchLayoutPreset, &str)> = TouchLayoutPreset::ALL
+                    .iter()
+                    .map(|preset| (*preset, preset.label()))
+                    .collect();
+                self.changed |= choice(
+                    ui,
+                    "Touch gamepad layout",
+                    &mut self.settings.touch_layout,
+                    &touch_layouts,
+                );
+                let mut touch_scale = (self.settings.touch_scale * 100.0).round() as u32;
+                if slider_u32(
+                    ui,
+                    "Touch gamepad size",
+                    &mut touch_scale,
+                    70..=130,
+                    5,
+                    "%",
+                    "Scale the on-screen controls around their anchors.",
+                ) {
+                    self.settings.touch_scale = touch_scale as f32 / 100.0;
+                    self.changed = true;
+                }
+                let mut touch_opacity = (self.settings.touch_opacity * 100.0).round() as u32;
+                if slider_u32(
+                    ui,
+                    "Touch gamepad opacity",
+                    &mut touch_opacity,
+                    20..=100,
+                    5,
+                    "%",
+                    "Control overlay visibility while streaming.",
+                ) {
+                    self.settings.touch_opacity = touch_opacity as f32 / 100.0;
+                    self.changed = true;
+                }
                 let gyros: Vec<(GyroMode, &str)> =
                     GyroMode::ALL.iter().map(|g| (*g, g.label())).collect();
                 self.changed |= choice(ui, "Gyro aim", &mut self.settings.gyro, &gyros);
@@ -2438,7 +2475,7 @@ fn streaming(app: &mut App, ui: &mut Ui) {
             .is_some_and(|s| s.dialog.is_none() && !s.menu_open)
         && let Some(overlay) = app.touch_overlay
     {
-        draw_touch_gamepad(&ctx, screen, overlay);
+        draw_touch_gamepad(&ctx, screen, overlay, app.settings.touch_opacity);
     }
 
     let mut action: Option<&'static str> = None;
@@ -2551,8 +2588,15 @@ fn streaming(app: &mut App, ui: &mut Ui) {
                             {
                                 action = Some("fullscreen");
                             }
-                            if cfg!(target_os = "android")
-                                && big_button(ui, "Picture-in-picture").clicked()
+                            if big_button(
+                                ui,
+                                if cfg!(target_os = "android") {
+                                    "Picture-in-picture"
+                                } else {
+                                    "Compact overlay (always on top)"
+                                },
+                            )
+                            .clicked()
                             {
                                 action = Some("pip");
                             }
@@ -2808,7 +2852,10 @@ fn draw_touch_gamepad(
     ctx: &egui::Context,
     screen: egui::Rect,
     overlay: crate::touch_gamepad::TouchOverlay,
+    opacity: f32,
 ) {
+    let opacity = opacity.clamp(0.2, 1.0);
+    let alpha = |value: u8| (f32::from(value) * opacity).round().clamp(0.0, 255.0) as u8;
     use crate::touch_gamepad::TouchRegion;
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
@@ -2823,9 +2870,9 @@ fn draw_touch_gamepad(
     let map_rect = |r: crate::touch_gamepad::Rect| {
         egui::Rect::from_min_max(map_point(r.min), map_point(r.max))
     };
-    let inactive = Color32::from_white_alpha(38);
-    let outline = Color32::from_white_alpha(110);
-    let active = Color32::from_rgba_unmultiplied(120, 235, 150, 120);
+    let inactive = Color32::from_white_alpha(alpha(38));
+    let outline = Color32::from_white_alpha(alpha(110));
+    let active = Color32::from_rgba_unmultiplied(120, 235, 150, alpha(120));
     let button_bit = |region: TouchRegion| region.button_bit().unwrap_or(0);
     for region in TouchRegion::ALL {
         if region == TouchRegion::MousePad && overlay.layout.mouse_pad.is_none() {
@@ -2864,11 +2911,11 @@ fn draw_touch_gamepad(
                     delta
                 };
                 let knob = center + offset;
-                painter.circle_filled(knob, radius * 0.36, Color32::from_white_alpha(170));
+                painter.circle_filled(knob, radius * 0.36, Color32::from_white_alpha(alpha(170)));
                 painter.circle_stroke(
                     knob,
                     radius * 0.36,
-                    Stroke::new(2.0, Color32::from_white_alpha(220)),
+                    Stroke::new(2.0, Color32::from_white_alpha(alpha(220))),
                 );
             }
         } else {
@@ -2903,7 +2950,7 @@ fn draw_touch_gamepad(
                     egui::Align2::CENTER_CENTER,
                     label,
                     FontId::proportional((rect.height() * 0.42).clamp(12.0, 26.0)),
-                    Color32::from_white_alpha(230),
+                    Color32::from_white_alpha(alpha(230)),
                 );
             }
         }

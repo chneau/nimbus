@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use xcloud::protocol::input::{GamepadState, button, stick, trigger};
 
 pub const DEFAULT_DEADZONE: f32 = 0.08;
@@ -129,6 +130,23 @@ impl Rect {
             max: Point::new(self.max.x.max(other.max.x), self.max.y.max(other.max.y)),
         }
     }
+
+    pub fn translated(self, dx: f32, dy: f32) -> Self {
+        Self {
+            min: Point::new(self.min.x + dx, self.min.y + dy),
+            max: Point::new(self.max.x + dx, self.max.y + dy),
+        }
+    }
+
+    pub fn scaled_about_center(self, scale: f32) -> Self {
+        let center = self.center();
+        let size = self.size() * scale;
+        Self::from_center(center, size.x, size.y)
+    }
+
+    pub fn mirrored_x(self) -> Self {
+        Self::from_edges(1.0 - self.max.x, self.min.y, 1.0 - self.min.x, self.max.y)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -210,6 +228,34 @@ impl TouchRegion {
 
     pub fn is_pointer(self) -> bool {
         matches!(self, Self::LeftStick | Self::RightStick | Self::MousePad)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TouchLayoutPreset {
+    #[default]
+    Standard,
+    Compact,
+    LeftHanded,
+}
+
+impl TouchLayoutPreset {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Compact, Self::LeftHanded];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Compact => "Compact",
+            Self::LeftHanded => "Left-handed",
+        }
+    }
+
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            1 => Self::Compact,
+            2 => Self::LeftHanded,
+            _ => Self::Standard,
+        }
     }
 }
 
@@ -299,6 +345,116 @@ impl TouchLayout {
             nexus: Rect::from_edges(0.545, 0.05, 0.605, 0.15),
             mouse_pad: None,
         }
+    }
+
+    pub fn from_preset(aspect: f32, preset: TouchLayoutPreset) -> Self {
+        let layout = Self::landscape(aspect);
+        match preset {
+            TouchLayoutPreset::Standard => layout,
+            TouchLayoutPreset::Compact => layout.scaled(0.8).compact_corners(),
+            TouchLayoutPreset::LeftHanded => layout.mirrored(),
+        }
+    }
+
+    pub fn with_preset(self, preset: TouchLayoutPreset) -> Self {
+        let mut layout = Self::from_preset(self.aspect, preset);
+        if let Some(mouse_pad) = self.mouse_pad {
+            layout.mouse_pad = Some(match preset {
+                TouchLayoutPreset::Compact => {
+                    mouse_pad.scaled_about_center(0.8).translated(0.0, 0.015)
+                }
+                _ => mouse_pad,
+            });
+        }
+        layout
+    }
+
+    pub fn mirrored(mut self) -> Self {
+        self.left_stick = self.left_stick.mirrored_x();
+        self.right_stick = self.right_stick.mirrored_x();
+        self.face_a = self.face_a.mirrored_x();
+        self.face_b = self.face_b.mirrored_x();
+        self.face_x = self.face_x.mirrored_x();
+        self.face_y = self.face_y.mirrored_x();
+        self.dpad = DpadLayout {
+            up: self.dpad.up.mirrored_x(),
+            down: self.dpad.down.mirrored_x(),
+            left: self.dpad.right.mirrored_x(),
+            right: self.dpad.left.mirrored_x(),
+        };
+        self.lt = self.lt.mirrored_x();
+        self.lb = self.lb.mirrored_x();
+        self.rt = self.rt.mirrored_x();
+        self.rb = self.rb.mirrored_x();
+        self.menu = self.menu.mirrored_x();
+        self.view = self.view.mirrored_x();
+        self.nexus = self.nexus.mirrored_x();
+        self.mouse_pad = self.mouse_pad.map(Rect::mirrored_x);
+        self
+    }
+
+    pub fn scaled(mut self, scale: f32) -> Self {
+        let scale = if scale.is_finite() {
+            scale.clamp(0.7, 1.3)
+        } else {
+            1.0
+        };
+        self.left_stick = self.left_stick.scaled_about_center(scale);
+        self.right_stick = self.right_stick.scaled_about_center(scale);
+        self.face_a = self.face_a.scaled_about_center(scale);
+        self.face_b = self.face_b.scaled_about_center(scale);
+        self.face_x = self.face_x.scaled_about_center(scale);
+        self.face_y = self.face_y.scaled_about_center(scale);
+        self.dpad = DpadLayout {
+            up: self.dpad.up.scaled_about_center(scale),
+            down: self.dpad.down.scaled_about_center(scale),
+            left: self.dpad.left.scaled_about_center(scale),
+            right: self.dpad.right.scaled_about_center(scale),
+        };
+        self.lt = self.lt.scaled_about_center(scale);
+        self.lb = self.lb.scaled_about_center(scale);
+        self.rt = self.rt.scaled_about_center(scale);
+        self.rb = self.rb.scaled_about_center(scale);
+        self.menu = self.menu.scaled_about_center(scale);
+        self.view = self.view.scaled_about_center(scale);
+        self.nexus = self.nexus.scaled_about_center(scale);
+        self.mouse_pad = self.mouse_pad.map(|rect| rect.scaled_about_center(scale));
+        self
+    }
+
+    fn compact_corners(mut self) -> Self {
+        let shift = |rect: Rect| -> Rect {
+            let center = rect.center();
+            let dx = if center.x < 0.5 { -0.02 } else { 0.02 };
+            let dy = if center.y < 0.5 { -0.015 } else { 0.015 };
+            let shifted = rect.translated(dx, dy);
+            let width = shifted.width();
+            let height = shifted.height();
+            let min_x = shifted.min.x.clamp(0.0, (1.0 - width).max(0.0));
+            let min_y = shifted.min.y.clamp(0.0, (1.0 - height).max(0.0));
+            Rect::from_edges(min_x, min_y, min_x + width, min_y + height)
+        };
+        self.left_stick = shift(self.left_stick);
+        self.right_stick = shift(self.right_stick);
+        self.face_a = shift(self.face_a);
+        self.face_b = shift(self.face_b);
+        self.face_x = shift(self.face_x);
+        self.face_y = shift(self.face_y);
+        self.dpad = DpadLayout {
+            up: shift(self.dpad.up),
+            down: shift(self.dpad.down),
+            left: shift(self.dpad.left),
+            right: shift(self.dpad.right),
+        };
+        self.lt = shift(self.lt);
+        self.lb = shift(self.lb);
+        self.rt = shift(self.rt);
+        self.rb = shift(self.rb);
+        self.menu = shift(self.menu);
+        self.view = shift(self.view);
+        self.nexus = shift(self.nexus);
+        self.mouse_pad = self.mouse_pad.map(shift);
+        self
     }
 
     pub fn with_mouse_pad(mut self) -> Self {

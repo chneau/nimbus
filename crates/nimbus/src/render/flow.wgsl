@@ -11,7 +11,7 @@ struct FlowParams {
 @group(0) @binding(2) var curr_tex: texture_2d<f32>;
 @group(0) @binding(3) var flow_tex: texture_2d<f32>;
 
-const FLOW_RANGE: f32 = 20.0;
+const FLOW_RANGE: f32 = 32.0;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -41,7 +41,13 @@ fn fs_flow(in: VsOut) -> @location(0) vec4<f32> {
     ) {
         return vec4<f32>(base, 1.0);
     }
+    let back_flow = textureSampleLevel(flow_tex, samp, pred_uv, 0.0);
+    let neighbor_px = (back_flow.xy - vec2<f32>(0.5)) * (2.0 * FLOW_RANGE);
+    let mismatch = length(neighbor_px - motion_px);
+    let tolerance = max(6.0, length(motion_px) * 0.35);
+    let consistency = 1.0 - smoothstep(tolerance, tolerance * 2.0, mismatch);
+    let confidence = smoothstep(0.15, 0.65, f.a) * smoothstep(0.05, 0.4, back_flow.a);
+    let weight = consistency * confidence;
     let warped = textureSampleLevel(curr_tex, samp, pred_uv, 0.0).rgb;
-    let weight = smoothstep(0.15, 0.65, f.z);
     return vec4<f32>(mix(base, warped, weight), 1.0);
 }

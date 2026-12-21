@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 use xcloud::device_info::Resolution;
 
 use crate::settings::PresentPref;
+use crate::touch_gamepad::TouchLayoutPreset;
 
 const MAX_PROFILES: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct StreamProfile {
     pub resolution: Resolution,
@@ -18,6 +19,19 @@ pub struct StreamProfile {
     pub audio_buffer_ms: u32,
     pub audio_offset_ms: u32,
     pub playout_ms: u32,
+    pub touch_layout: TouchLayoutPreset,
+    #[serde(default = "default_touch_scale")]
+    pub touch_scale: f32,
+    #[serde(default = "default_touch_opacity")]
+    pub touch_opacity: f32,
+}
+
+fn default_touch_scale() -> f32 {
+    1.0
+}
+
+fn default_touch_opacity() -> f32 {
+    1.0
 }
 
 impl StreamProfile {
@@ -29,6 +43,9 @@ impl StreamProfile {
         settings.audio_buffer_ms = self.audio_buffer_ms;
         settings.audio_offset_ms = self.audio_offset_ms;
         settings.playout_ms = self.playout_ms;
+        settings.touch_layout = self.touch_layout;
+        settings.touch_scale = self.touch_scale;
+        settings.touch_opacity = self.touch_opacity;
     }
 }
 
@@ -99,6 +116,14 @@ impl ProfileStore {
             profile.audio_buffer_ms = profile.audio_buffer_ms.clamp(10, 200);
             profile.audio_offset_ms = profile.audio_offset_ms.min(200);
             profile.playout_ms = profile.playout_ms.min(150);
+            if !profile.touch_scale.is_finite() {
+                profile.touch_scale = 1.0;
+            }
+            profile.touch_scale = profile.touch_scale.clamp(0.7, 1.3);
+            if !profile.touch_opacity.is_finite() {
+                profile.touch_opacity = 1.0;
+            }
+            profile.touch_opacity = profile.touch_opacity.clamp(0.2, 1.0);
             if !matches!(profile.present_fps, 0 | 24 | 30 | 40 | 60) {
                 profile.present_fps = 0;
             }

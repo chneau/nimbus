@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use xcloud::device_info::Resolution;
 use xcloud::stream::CodecPreference;
 
+use crate::touch_gamepad::TouchLayoutPreset;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PresentPref {
     #[default]
@@ -335,6 +337,14 @@ fn default_ui_scale() -> f32 {
     1.0
 }
 
+fn default_touch_scale() -> f32 {
+    1.0
+}
+
+fn default_touch_opacity() -> f32 {
+    1.0
+}
+
 impl Upscaling {
     pub const ALL: [Upscaling; 2] = [Self::Off, Self::Fsr];
     pub fn label(self) -> &'static str {
@@ -389,6 +399,11 @@ pub struct Settings {
     pub audio_offset_ms: u32,
     pub rumble: bool,
     pub touch_gamepad: bool,
+    pub touch_layout: TouchLayoutPreset,
+    #[serde(default = "default_touch_scale")]
+    pub touch_scale: f32,
+    #[serde(default = "default_touch_opacity")]
+    pub touch_opacity: f32,
     #[serde(default)]
     pub pip_on_leave: bool,
     pub gyro: GyroMode,
@@ -444,6 +459,9 @@ impl Default for Settings {
             audio_offset_ms: 0,
             rumble: true,
             touch_gamepad: cfg!(target_os = "android"),
+            touch_layout: TouchLayoutPreset::Standard,
+            touch_scale: 1.0,
+            touch_opacity: 1.0,
             pip_on_leave: cfg!(target_os = "android"),
             gyro: GyroMode::Off,
             gyro_sensitivity: 1.0,
@@ -529,6 +547,14 @@ impl Settings {
         self.sharpness = self.sharpness.clamp(0.0, 1.0);
         self.contrast = self.contrast.clamp(0.5, 1.5);
         self.vibrance = self.vibrance.clamp(0.0, 2.0);
+        if !self.touch_scale.is_finite() {
+            self.touch_scale = 1.0;
+        }
+        self.touch_scale = self.touch_scale.clamp(0.7, 1.3);
+        if !self.touch_opacity.is_finite() {
+            self.touch_opacity = 1.0;
+        }
+        self.touch_opacity = self.touch_opacity.clamp(0.2, 1.0);
         if !UI_SCALES.iter().any(|s| (s - self.ui_scale).abs() < 0.001) {
             self.ui_scale = 1.0;
         }

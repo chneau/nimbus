@@ -1496,7 +1496,7 @@ impl Renderer {
                 frame.height.div_ceil(16).max(1) as f32,
             ],
             alpha: self.flow_params_data.alpha,
-            range: 20.0,
+            range: 32.0,
             _pad: [0.0; 2],
         };
         if flow_params != self.flow_params_data {

@@ -24,6 +24,14 @@ def rustlsVerifierVersion = {
     versionMatch.group(1)
 }()
 
+def releaseSigningEnv = [
+    "NIMBUS_ANDROID_KEYSTORE_PATH",
+    "NIMBUS_ANDROID_KEYSTORE_PASSWORD",
+    "NIMBUS_ANDROID_KEY_ALIAS",
+    "NIMBUS_ANDROID_KEY_PASSWORD",
+]
+def releaseSigningReady = releaseSigningEnv.every { System.getenv(it) }
+
 android {
     namespace "dev.nimbus.nimbus"
     compileSdk 35
@@ -37,9 +45,23 @@ android {
         versionName cargoVersion
     }
 
+    signingConfigs {
+        if (releaseSigningReady) {
+            release {
+                storeFile file(System.getenv("NIMBUS_ANDROID_KEYSTORE_PATH"))
+                storePassword System.getenv("NIMBUS_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("NIMBUS_ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("NIMBUS_ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            if (releaseSigningReady) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

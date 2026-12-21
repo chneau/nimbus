@@ -12,24 +12,31 @@ struct FlowParams {
 @group(0) @binding(3) var flow_out: texture_storage_2d<rgba8unorm, write>;
 
 const BLOCK_SIZE: i32 = 16;
-const COARSE_STEP: i32 = 8;
-const FINE_STEP: i32 = 2;
-const FLOW_RANGE: f32 = 20.0;
+const COARSE_STEP: i32 = 12;
+const FINE_STEP: i32 = 3;
+const FLOW_RANGE: f32 = 32.0;
 
-fn luma_at(t: texture_2d<f32>, pos: vec2<i32>) -> f32 {
+fn rgb_at(t: texture_2d<f32>, pos: vec2<i32>) -> vec3<f32> {
     let limit = vec2<i32>(i32(p.src.x), i32(p.src.y)) - vec2<i32>(1);
     let q = clamp(pos, vec2<i32>(0), limit);
-    let rgb = textureLoad(t, q, 0).rgb;
-    return dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return textureLoad(t, q, 0).rgb;
 }
 
 fn block_cost(center: vec2<i32>, motion: vec2<i32>) -> f32 {
-    var cost = abs(luma_at(curr_tex, center) - luma_at(prev_tex, center - motion));
-    cost += abs(luma_at(curr_tex, center + vec2<i32>(-5, -5)) - luma_at(prev_tex, center + vec2<i32>(-5, -5) - motion));
-    cost += abs(luma_at(curr_tex, center + vec2<i32>(5, -5)) - luma_at(prev_tex, center + vec2<i32>(5, -5) - motion));
-    cost += abs(luma_at(curr_tex, center + vec2<i32>(-5, 5)) - luma_at(prev_tex, center + vec2<i32>(-5, 5) - motion));
-    cost += abs(luma_at(curr_tex, center + vec2<i32>(5, 5)) - luma_at(prev_tex, center + vec2<i32>(5, 5) - motion));
-    return cost * 0.2 + length(vec2<f32>(motion)) * 0.0008;
+    var cost = 0.0;
+    let offsets = array<vec2<i32>, 5>(
+        vec2<i32>(0, 0),
+        vec2<i32>(-5, -5),
+        vec2<i32>(5, -5),
+        vec2<i32>(-5, 5),
+        vec2<i32>(5, 5),
+    );
+    for (var i = 0; i < 5; i++) {
+        let sample_pos = center + offsets[i];
+        let diff = rgb_at(curr_tex, sample_pos) - rgb_at(prev_tex, sample_pos - motion);
+        cost += abs(diff.r) + abs(diff.g) + abs(diff.b);
+    }
+    return cost * 0.2 + length(vec2<f32>(motion)) * 0.0006;
 }
 
 @compute @workgroup_size(8, 8)
@@ -68,11 +75,13 @@ fn cs_motion(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
     }
-    let confidence = clamp(1.0 - best_cost * 7.0, 0.0, 1.0);
+    let clamp_bound = i32(FLOW_RANGE);
+    best_motion = clamp(best_motion, vec2<i32>(-clamp_bound), vec2<i32>(clamp_bound));
+    let confidence = clamp(1.0 - best_cost * 3.0, 0.0, 1.0);
     let encoded = vec2<f32>(best_motion) / (2.0 * FLOW_RANGE) + 0.5;
     textureStore(
         flow_out,
         gid,
-        vec4<f32>(encoded.x, encoded.y, confidence, 1.0),
+        vec4<f32>(encoded.x, encoded.y, 0.0, confidence),
     );
 }

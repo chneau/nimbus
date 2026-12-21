@@ -154,13 +154,37 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Decode Android keystore
+        id: keystore
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nimbus-release.jks"
+            echo "path=$RUNNER_TEMP/nimbus-release.jks" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build APK
-        run: gradle -p packaging/android assembleDebug --no-daemon
+        env:
+          NIMBUS_ANDROID_KEYSTORE_PATH: ${{ github.event_name != 'pull_request' && steps.keystore.outputs.path || '' }}
+          NIMBUS_ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          NIMBUS_ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS || '' }}
+          NIMBUS_ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          mkdir -p packaging/android/app/build/outputs/nimbus
+          if [ -n "$NIMBUS_ANDROID_KEYSTORE_PATH" ] && [ -n "$NIMBUS_ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$NIMBUS_ANDROID_KEY_ALIAS" ] && [ -n "$NIMBUS_ANDROID_KEY_PASSWORD" ]; then
+            gradle -p packaging/android assembleRelease --no-daemon
+            cp packaging/android/app/build/outputs/apk/release/app-release.apk packaging/android/app/build/outputs/nimbus/app.apk
+          else
+            gradle -p packaging/android assembleDebug --no-daemon
+            cp packaging/android/app/build/outputs/apk/debug/app-debug.apk packaging/android/app/build/outputs/nimbus/app.apk
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: nimbus-android-arm64
-          path: packaging/android/app/build/outputs/apk/debug/app-debug.apk
+          path: packaging/android/app/build/outputs/nimbus/app.apk
           if-no-files-found: error
 
   release:
@@ -188,7 +212,7 @@ jobs:
           tar -C artifacts/nimbus-linux-aarch64 -czf dist/nimbus-linux-aarch64.tar.gz nimbus
           cp artifacts/nimbus-windows-x86_64/nimbus.exe dist/windows/nimbus.exe
           (cd dist/windows && python3 -m zipfile -c ../nimbus-windows-x86_64.zip nimbus.exe)
-          cp artifacts/nimbus-android-arm64/app-debug.apk dist/nimbus-android-arm64.apk
+          cp artifacts/nimbus-android-arm64/app.apk dist/nimbus-android-arm64.apk
           (cd dist && sha256sum nimbus-linux-x86_64.tar.gz nimbus-linux-aarch64.tar.gz nimbus-windows-x86_64.zip nimbus-android-arm64.apk > SHA256SUMS)
           rm -rf dist/windows
           if gh release view "$TAG" >/dev/null 2>&1; then

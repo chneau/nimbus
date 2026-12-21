@@ -60,10 +60,16 @@ release profile for performance measurements.
 
 The APK uses MediaCodec hardware H.264 decode with an OpenH264 fallback, and
 physical controllers through Android's raw input queue with `InputDevice`
-discovery; touch drives the UI and can enable an on-screen gamepad. Android
-also supports controller/phone haptics, gyroscope aim, controller touchpads,
-voice chat (microphone permission), and picture-in-picture while streaming. It
-targets Android 8.0+ arm64. The release APK is debug-signed.
+discovery; touch drives the UI and can enable an on-screen gamepad with
+Standard, Compact and Left-handed presets, scaling and opacity controls, plus
+per-title profile saving. Android also supports controller/phone haptics,
+gyroscope aim, controller touchpads, voice chat (microphone permission), and
+picture-in-picture while streaming. It targets Android 8.0+ arm64. The APK is
+debug-signed unless all four `NIMBUS_ANDROID_KEYSTORE_PATH`,
+`NIMBUS_ANDROID_KEYSTORE_PASSWORD`, `NIMBUS_ANDROID_KEY_ALIAS` and
+`NIMBUS_ANDROID_KEY_PASSWORD` environment variables are set, in which case
+`assembleRelease` produces a release-signed APK; CI uses those values when the
+corresponding repository secrets are configured.
 
 The macOS installer uses `/Applications` when writable, otherwise
 `~/Applications`. Windows installs under `%LOCALAPPDATA%\Nimbus` and creates a
@@ -532,24 +538,28 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, mock-media.sh, mo
   request may need to be approved from Desktop Mode or after entering the
   administrator password.
 * Settings → About & updates shows the build tag and commit. Manual checks read the latest `vMAJOR.MINOR.PATCH` GitHub release, verify `SHA256SUMS`, and only replace the current install after explicit confirmation; the running stream is never restarted. Linux/Steam Deck replaces `~/Applications/nimbus`; Windows replaces the running `nimbus.exe`. Arriving builds take effect at the next launch. Release notes open in the browser.
-* Not implemented yet: true HDR/10-bit stream decoding (xCloud SDR H.264 is
-  expanded to an HDR surface instead), Apple MetalFX/ML super-resolution,
-  full optical-flow interpolation with occlusion handling (Motion flow estimates
-  a block motion field and extrapolates forward), native gyro/touchpad passthrough (both
-  are remapped client-side), and desktop picture-in-picture.
+* Motion flow estimates a block motion field with RGB matching and spatial
+  flow-consistency checks, reducing warps around occluded or independently
+  moving regions; it is still block-based rather than full optical flow. HDR output
+  maps SDR white to 350 nits for PQ and 75% HLG signal and expands chroma, but
+  true HDR/10-bit stream decoding remains unsupported because xCloud sends
+  8-bit SDR H.264. Apple MetalFX/ML super-resolution and native
+  gyro/touchpad passthrough (both gyro and touchpad are remapped client-side)
+  are not implemented. Desktop discovery is limited to X11 on Linux; the
+  compact always-on-top overlay is available in the in-stream menu.
   Voice chat depends on the remote session accepting client Opus audio; no
   SDP renegotiation path is used yet.
+* The Settings screen shows an active `NIMBUS_PLAYOUT_MS` override. Advanced
+  options are grouped separately; zero-copy and start-fullscreen are next-stream
+  / next-launch settings, while playout, presentation, forced FPS, upscaling,
+  sharpening, scaling, HDR output, frame generation, touch layout/scale/opacity
+  and gyro options apply live.
 * Rumble on Android uses the matching controller vibrator when available and
   falls back to phone haptics; on macOS it uses gilrs force feedback when the
   controller exposes it. Controllers are read through IOKit HID (Mac) /
   evdev with the SDL GameControllerDB (Deck) / Android raw gamepad input events
   with `InputDevice` key and axis codes (Android), covering Xbox, DualShock 4,
   DualSense and Switch Pro.
-* The Settings screen shows an active `NIMBUS_PLAYOUT_MS` override. Advanced
-  options are grouped separately; zero-copy and start-fullscreen are next-stream
-  / next-launch settings, while playout, presentation, forced FPS, upscaling,
-  sharpening, scaling, HDR output, frame generation and touch/gyro options apply
-  live.
 * Windows uses Media Foundation H.264 decode in low-latency mode with
   D3D11/DXVA hardware acceleration when available, falling back to Media
   Foundation software decode and then bundled OpenH264 CPU decode. Its Low

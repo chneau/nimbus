@@ -89,6 +89,7 @@ pub enum MainMsg {
     ShowCursor(bool),
     PressNexus,
     EnterPip,
+    ExitCompactOverlay,
     Fatal(String),
     Quit,
 }
@@ -123,6 +124,9 @@ pub struct Shared {
     gyro_mode: AtomicU32,
     gyro_sensitivity_bits: AtomicU32,
     touchpad_mode: AtomicU32,
+    touch_layout: AtomicU32,
+    touch_scale_bits: AtomicU32,
+    touch_opacity_bits: AtomicU32,
     voice_chat: AtomicBool,
 }
 
@@ -144,6 +148,9 @@ impl Shared {
             gyro_mode: AtomicU32::new(0),
             gyro_sensitivity_bits: AtomicU32::new(1.0f32.to_bits()),
             touchpad_mode: AtomicU32::new(0),
+            touch_layout: AtomicU32::new(0),
+            touch_scale_bits: AtomicU32::new(1.0f32.to_bits()),
+            touch_opacity_bits: AtomicU32::new(1.0f32.to_bits()),
             voice_chat: AtomicBool::new(false),
         }
     }
@@ -206,6 +213,26 @@ impl Shared {
 
     pub fn touchpad_mode(&self) -> u32 {
         self.touchpad_mode.load(Ordering::Relaxed)
+    }
+
+    pub fn touch_layout(&self) -> u32 {
+        self.touch_layout.load(Ordering::Relaxed)
+    }
+
+    pub fn touch_scale(&self) -> f32 {
+        f32::from_bits(self.touch_scale_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn touch_opacity(&self) -> f32 {
+        f32::from_bits(self.touch_opacity_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn set_touch_layout(&self, preset: u32, scale: f32, opacity: f32) {
+        self.touch_layout.store(preset, Ordering::Relaxed);
+        self.touch_scale_bits
+            .store(scale.clamp(0.7, 1.3).to_bits(), Ordering::Relaxed);
+        self.touch_opacity_bits
+            .store(opacity.clamp(0.2, 1.0).to_bits(), Ordering::Relaxed);
     }
 
     pub fn voice_chat(&self) -> bool {

@@ -32,6 +32,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 #[cfg(not(target_os = "android"))]
 use winit::window::Fullscreen;
+#[cfg(not(target_os = "android"))]
+use winit::window::WindowLevel;
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 use xcloud::protocol::input::{KeyEvent as StreamKeyEvent, MouseEvent};
 use xcloud::stream::{Command, StreamHandle};
@@ -39,7 +41,9 @@ use xcloud::stream::{Command, StreamHandle};
 use crate::gamepad::Gamepads;
 use crate::settings::{GyroMode, Paths, Settings, TouchpadMode};
 use crate::shared::{AppEvent, MainMsg, MainTx, Shared, UiInput, UiMsg};
-use crate::touch_gamepad::{MenuRequest, Point, TouchLayout, TouchPhase, TouchTracker};
+use crate::touch_gamepad::{
+    MenuRequest, Point, TouchLayout, TouchLayoutPreset, TouchPhase, TouchTracker,
+};
 
 fn set_deck_scale() {
     if !cfg!(target_os = "linux") || std::env::var_os("WINIT_X11_SCALE_FACTOR").is_some() {
@@ -211,6 +215,12 @@ struct Shell {
     touch_pad: TouchTracker,
     touch_overlay_visible: bool,
     cfg_pip: Option<bool>,
+    touch_aspect: f32,
+    cfg_touch_layout: Option<(u32, u32)>,
+    #[cfg(not(target_os = "android"))]
+    compact_overlay: bool,
+    #[cfg(not(target_os = "android"))]
+    compact_restore_fullscreen: bool,
     cfg_gyro: Option<(u32, u32)>,
     cfg_touchpad: Option<u32>,
     mouse_captured: bool,
@@ -222,6 +232,89 @@ struct Shell {
 impl Shell {
     fn game_stream(&self) -> Option<StreamHandle> {
         self.shared.stream.lock().clone()
+    }
+
+    fn touch_layout_for(&self, aspect: f32) -> TouchLayout {
+        TouchLayout::from_preset(
+            aspect,
+            TouchLayoutPreset::from_u32(self.shared.touch_layout()),
+        )
+        .scaled(self.shared.touch_scale())
+    }
+
+    fn sync_touch_layout(&mut self) {
+        let key = (
+            self.shared.touch_layout(),
+            self.shared.touch_scale().to_bits(),
+        );
+        if self.cfg_touch_layout == Some(key) {
+            return;
+        }
+        self.cfg_touch_layout = Some(key);
+        let was_active = self.touch_pad.active_touches() > 0;
+        self.touch_pad
+            .set_layout(self.touch_layout_for(self.touch_aspect));
+        self.pads.set_touch_state(None);
+        if was_active {
+            if self.shared.game_input().is_some() {
+                self.pads.flush(&self.shared, &self.ui_tx);
+            } else if let Some(handle) = self.game_stream() {
+                handle.gamepad(0, xcloud::protocol::input::GamepadState::default());
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn set_compact_overlay(&mut self, on: bool) {
+        if self.compact_overlay == on {
+            return;
+        }
+        let Some(window) = &self.window else {
+            return;
+        };
+        self.compact_overlay = on;
+        if on {
+            self.compact_restore_fullscreen = window.fullscreen().is_some();
+            window.set_fullscreen(None);
+            window.set_decorations(false);
+            window.set_window_level(WindowLevel::AlwaysOnTop);
+            window.set_min_inner_size(None::<LogicalSize<f64>>);
+            let _ = window.request_inner_size(LogicalSize::new(480.0, 270.0));
+            if let Some(monitor) = window
+                .current_monitor()
+                .or_else(|| window.primary_monitor())
+            {
+                let scale = monitor.scale_factor();
+                let width = (480.0 * scale).round() as u32;
+                let height = (270.0 * scale).round() as u32;
+                let screen = monitor.size();
+                let x = monitor.position().x + (screen.width as i32 - width as i32 - 24).max(16);
+                let y = monitor.position().y + (screen.height as i32 - height as i32 - 24).max(16);
+                window.set_outer_position(PhysicalPosition::new(x, y));
+            }
+            tracing::info!("compact always-on-top overlay enabled");
+        } else {
+            window.set_window_level(WindowLevel::Normal);
+            window.set_decorations(true);
+            window.set_min_inner_size(Some(LogicalSize::new(720.0, 450.0)));
+            let _ = window.request_inner_size(LogicalSize::new(1280.0, 800.0));
+            if self.compact_restore_fullscreen {
+                window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                self.compact_restore_fullscreen = false;
+            }
+            tracing::info!("compact always-on-top overlay disabled");
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn set_compact_overlay(&mut self, _on: bool) {}
+
+    fn exit_compact_overlay(&mut self) {
+        #[cfg(not(target_os = "android"))]
+        {
+            self.compact_restore_fullscreen = false;
+        }
+        self.set_compact_overlay(false);
     }
 
     fn capture_mouse(&mut self) {
@@ -818,9 +911,10 @@ impl ApplicationHandler<AppEvent> for Shell {
                     .unwrap_or((1280.0, 800.0));
                 if self.touch_active() {
                     let aspect = win_w / win_h;
+                    self.touch_aspect = aspect;
                     if (self.touch_pad.layout().aspect - aspect).abs() > 0.01 {
                         let was_active = self.touch_pad.active_touches() > 0;
-                        self.touch_pad.set_layout(TouchLayout::landscape(aspect));
+                        self.touch_pad.set_layout(self.touch_layout_for(aspect));
                         self.pads.set_touch_state(None);
                         if was_active {
                             if self.shared.game_input().is_some() {
@@ -988,13 +1082,18 @@ impl ApplicationHandler<AppEvent> for Shell {
                         self.pads.flush(&self.shared, &self.ui_tx);
                     }
                 }
-                MainMsg::EnterPip =>
-                {
+                MainMsg::EnterPip => {
                     #[cfg(target_os = "android")]
                     if self.shared.is_streaming() {
                         crate::android_pip::enter();
                     }
+                    #[cfg(not(target_os = "android"))]
+                    if self.shared.is_streaming() {
+                        let next = !self.compact_overlay;
+                        self.set_compact_overlay(next);
+                    }
                 }
+                MainMsg::ExitCompactOverlay => self.exit_compact_overlay(),
                 MainMsg::Fatal(message) => {
                     self.error = Some(anyhow::anyhow!(message));
                     event_loop.exit();
@@ -1013,6 +1112,7 @@ impl ApplicationHandler<AppEvent> for Shell {
             self.release_mouse();
         }
         self.sync_features();
+        self.sync_touch_layout();
         if self.touch_active() {
             if !self.touch_overlay_visible {
                 self.touch_overlay_visible = true;
@@ -1140,6 +1240,12 @@ fn run(event_loop: EventLoop<AppEvent>, paths: Paths, settings: Settings) -> Res
         touch_pad: TouchTracker::default(),
         touch_overlay_visible: false,
         cfg_pip: None,
+        touch_aspect: 16.0 / 9.0,
+        cfg_touch_layout: None,
+        #[cfg(not(target_os = "android"))]
+        compact_overlay: false,
+        #[cfg(not(target_os = "android"))]
+        compact_restore_fullscreen: false,
         cfg_gyro: None,
         cfg_touchpad: None,
         mouse_captured: false,

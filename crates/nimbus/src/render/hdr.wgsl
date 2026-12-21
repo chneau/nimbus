@@ -63,15 +63,20 @@ fn source_linear(in: VsOut) -> vec3<f32> {
     return srgb_to_linear(clamp(encoded, vec3<f32>(0.0), vec3<f32>(1.0)));
 }
 
+fn expand_chroma(c: vec3<f32>) -> vec3<f32> {
+    let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return clamp(mix(vec3<f32>(luma), c, vec3<f32>(1.12)), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @fragment
 fn fs_pq(in: VsOut) -> @location(0) vec4<f32> {
-    let linear = bt709_to_bt2020(source_linear(in) * (203.0 / 10000.0));
+    let linear = bt709_to_bt2020(expand_chroma(source_linear(in)) * (350.0 / 10000.0));
     return vec4<f32>(clamp(encode_pq(linear), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 
 @fragment
 fn fs_hlg(in: VsOut) -> @location(0) vec4<f32> {
-    let linear = bt709_to_bt2020(source_linear(in) * (203.0 / 1000.0));
+    let linear = bt709_to_bt2020(expand_chroma(source_linear(in)) * 0.265);
     return vec4<f32>(encode_hlg(linear), 1.0);
 }
 

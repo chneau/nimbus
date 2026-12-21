@@ -398,6 +398,11 @@ impl App {
             settings.touchpad as u32,
             settings.voice_chat,
         );
+        shared.set_touch_layout(
+            settings.touch_layout as u32,
+            settings.touch_scale,
+            settings.touch_opacity,
+        );
         let auth = Auth::new(http.clone());
         let account_store = AccountStore::new(paths.accounts_dir());
         let adaptive_enabled = settings.adaptive_resolution;
@@ -691,6 +696,11 @@ impl App {
             self.settings.gyro_sensitivity,
             self.settings.touchpad as u32,
             self.settings.voice_chat,
+        );
+        self.shared.set_touch_layout(
+            self.settings.touch_layout as u32,
+            self.settings.touch_scale,
+            self.settings.touch_opacity,
         );
         #[cfg(target_os = "linux")]
         if !self.settings.zero_copy {
@@ -1076,6 +1086,7 @@ impl App {
                 self.settings_before_profile = Some(self.settings.clone());
             }
             profile.merge_into(&mut self.settings);
+            self.sync_shared_settings();
         }
         let stream_settings = self.settings.clone();
         let (video_width, video_height) = stream_settings.resolution.dimensions();
@@ -1294,7 +1305,9 @@ impl App {
     fn stop_active_stream(&mut self, mut s: ActiveStream) {
         if let Some(settings) = self.settings_before_profile.take() {
             self.settings = settings;
+            self.sync_shared_settings();
         }
+        let _ = self.main_tx.send(MainMsg::ExitCompactOverlay);
         *self.shared.stream.lock() = None;
         self.shared
             .menu_open
@@ -1775,6 +1788,9 @@ impl App {
             audio_buffer_ms: self.settings.audio_buffer_ms,
             audio_offset_ms: self.settings.audio_offset_ms,
             playout_ms: self.settings.playout_ms,
+            touch_layout: self.settings.touch_layout,
+            touch_scale: self.settings.touch_scale,
+            touch_opacity: self.settings.touch_opacity,
         };
         if !self.profiles.set(&key, profile) {
             self.toast("Profile limit reached; remove a profile first.");
