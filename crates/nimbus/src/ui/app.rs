@@ -284,6 +284,7 @@ pub struct ActiveStream {
     pub dialog: Option<Dialog>,
     pub confirm_disconnect: bool,
     pub(crate) present_times: VecDeque<Instant>,
+    source_present_times: VecDeque<Instant>,
     pub fps: f32,
     pub latency_ms: f32,
     pub queue_ms: f32,
@@ -1266,6 +1267,7 @@ impl App {
             dialog: None,
             confirm_disconnect: false,
             present_times: VecDeque::new(),
+            source_present_times: VecDeque::new(),
             fps: 0.0,
             latency_ms: 0.0,
             queue_ms: 0.0,
@@ -1634,7 +1636,10 @@ impl App {
 
     pub fn video_stalled(&self, after: Duration) -> bool {
         self.stream.as_ref().is_some_and(|s| {
-            s.first_frame.is_some() && s.present_times.back().is_some_and(|t| t.elapsed() >= after)
+            s.first_frame.is_some()
+                && s.source_present_times
+                    .back()
+                    .is_some_and(|t| t.elapsed() >= after)
         })
     }
 
@@ -1671,6 +1676,14 @@ impl App {
             .is_some_and(|t| presented.duration_since(*t) > Duration::from_secs(1))
         {
             s.present_times.pop_front();
+        }
+        s.source_present_times.push_back(presented);
+        while s
+            .source_present_times
+            .front()
+            .is_some_and(|t| presented.duration_since(*t) > Duration::from_secs(1))
+        {
+            s.source_present_times.pop_front();
         }
         s.fps = s.present_times.len() as f32;
         let ema = |prev: f32, v: f32| if prev == 0.0 { v } else { prev * 0.9 + v * 0.1 };

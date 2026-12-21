@@ -3,6 +3,7 @@ pub mod images;
 pub mod style;
 pub mod views;
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,7 @@ use crate::shared::{MainMsg, MainTx, NavAction, Shared, UiInput, UiMsg};
 const MENU_REPAINT: Duration = Duration::from_millis(500);
 const VIDEO_RTP_HZ: f32 = 90_000.0;
 const GENERATED_LEAD: Duration = Duration::from_micros(700);
+const FLOW_MAX_EXTRAPOLATION: Duration = Duration::from_millis(120);
 
 fn display_interval(display_hz: f32) -> Option<Duration> {
     if display_hz.is_finite() && (20.0..=360.0).contains(&display_hz) {
@@ -32,6 +34,7 @@ struct FrameFlowPacer {
     pending: Option<DecodedPicture>,
     last_rtp: Option<u32>,
     last_decoded: Option<Instant>,
+    intervals: VecDeque<Duration>,
     interval: Option<Duration>,
     last_source: Option<Instant>,
 }
@@ -43,6 +46,7 @@ impl FrameFlowPacer {
             pending: None,
             last_rtp: None,
             last_decoded: None,
+            intervals: VecDeque::new(),
             interval: None,
             last_source: None,
         }
@@ -53,22 +57,32 @@ impl FrameFlowPacer {
     }
 
     fn observe(&mut self, pic: &DecodedPicture) {
-        let mut measured = false;
-        if let Some(last_rtp) = self.last_rtp {
+        let rtp_interval = self.last_rtp.and_then(|last_rtp| {
             let delta = pic.rtp_timestamp.wrapping_sub(last_rtp) as i32;
-            if delta > 0 {
-                let interval = Duration::from_secs_f64(delta as f64 / VIDEO_RTP_HZ as f64);
-                if (Duration::from_millis(2)..=Duration::from_millis(100)).contains(&interval) {
-                    self.interval = Some(interval);
-                    measured = true;
-                }
+            if delta <= 0 {
+                return None;
             }
-        }
-        if !measured && let Some(last_decoded) = self.last_decoded {
-            let elapsed = pic.decoded.saturating_duration_since(last_decoded);
-            if (Duration::from_millis(2)..=Duration::from_millis(100)).contains(&elapsed) {
-                self.interval = Some(elapsed);
+            let interval = Duration::from_secs_f64(delta as f64 / VIDEO_RTP_HZ as f64);
+            (Duration::from_millis(2)..=Duration::from_millis(100))
+                .contains(&interval)
+                .then_some(interval)
+        });
+        let measured = rtp_interval.or_else(|| {
+            self.last_decoded.and_then(|last_decoded| {
+                let elapsed = pic.decoded.saturating_duration_since(last_decoded);
+                (Duration::from_millis(2)..=Duration::from_millis(100))
+                    .contains(&elapsed)
+                    .then_some(elapsed)
+            })
+        });
+        if let Some(interval) = measured {
+            self.intervals.push_back(interval);
+            while self.intervals.len() > 5 {
+                self.intervals.pop_front();
             }
+            let mut sorted: Vec<Duration> = self.intervals.iter().copied().collect();
+            sorted.sort_unstable();
+            self.interval = Some(sorted[(sorted.len() - 1) / 2]);
         }
         self.last_rtp = Some(pic.rtp_timestamp);
         self.last_decoded = Some(pic.decoded);
@@ -565,22 +579,39 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
             renderer.set_upscaling(app.settings.upscaling);
             renderer.set_scaling(app.settings.scaling);
             renderer.set_hdr(app.settings.hdr);
-            renderer.set_frame_generation(app.settings.frame_generation);
+            if !flow_enabled {
+                renderer.set_frame_generation(app.settings.frame_generation);
+            }
             let stream_fps = app.stream.as_ref().map_or(0.0, |s| s.decode.stream_fps);
             let sharpness = app.settings.sharpness;
             if flow_enabled {
                 blend_at = None;
                 let display_step = display_interval(display_hz);
+                let mut pacing =
+                    display_step.is_some() && flow_pacer.should_pace(display_hz, stream_fps);
+                renderer.set_frame_generation(if pacing {
+                    FrameGeneration::Flow
+                } else {
+                    FrameGeneration::Off
+                });
+                let mut fresh_source = false;
                 if let Some(pic) = app.take_picture() {
+                    fresh_source = true;
                     flow_pacer.observe(&pic);
-                    let pacing =
+                    pacing =
                         display_step.is_some() && flow_pacer.should_pace(display_hz, stream_fps);
+                    renderer.set_frame_generation(if pacing {
+                        FrameGeneration::Flow
+                    } else {
+                        FrameGeneration::Off
+                    });
                     let now = Instant::now();
                     let due = flow_pacer
                         .next_tick
                         .is_none_or(|tick| now + GENERATED_LEAD >= tick);
                     if !pacing || due {
                         let tick = flow_pacer.next_tick;
+                        flow_pacer.pending = None;
                         if let Some(presented_at) =
                             upload_and_present(&mut renderer, &mut app, &pic, sharpness)
                         {
@@ -599,9 +630,17 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                         flow_pacer.pending = Some(pic);
                     }
                 }
-                let pacing =
-                    display_step.is_some() && flow_pacer.should_pace(display_hz, stream_fps);
-                if pacing {
+                let now = Instant::now();
+                let stale = flow_pacer
+                    .last_source
+                    .is_some_and(|at| now.saturating_duration_since(at) > FLOW_MAX_EXTRAPOLATION);
+                if stale {
+                    flow_pacer.reset();
+                    next_repaint = None;
+                    if stall_due && !fresh_source {
+                        renderer.render_video_only(true);
+                    }
+                } else if pacing {
                     let step = display_step.unwrap_or(Duration::from_millis(11));
                     if let Some(tick) = flow_pacer.next_tick
                         && Instant::now() + GENERATED_LEAD >= tick
@@ -612,7 +651,12 @@ pub fn run(init: UiInit) -> anyhow::Result<()> {
                             {
                                 flow_pacer.last_source = Some(presented_at);
                             }
-                        } else if renderer.can_generate() {
+                        } else if renderer.can_generate()
+                            && flow_pacer.last_source.is_some_and(|at| {
+                                Instant::now().saturating_duration_since(at)
+                                    <= FLOW_MAX_EXTRAPOLATION
+                            })
+                        {
                             let interval =
                                 flow_pacer.source_interval(stream_fps).unwrap_or(step * 2);
                             let alpha = flow_pacer.alpha(Instant::now(), interval);
