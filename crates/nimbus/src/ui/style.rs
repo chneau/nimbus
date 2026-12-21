@@ -1,12 +1,12 @@
 use egui::{Color32, Stroke};
 
-pub const ACCENT: Color32 = Color32::from_rgb(16, 124, 16);
-pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(58, 196, 58);
-pub const BG: Color32 = Color32::from_rgb(10, 12, 11);
-pub const BG_SHELL: Color32 = Color32::from_rgb(14, 16, 15);
-pub const BG_CARD: Color32 = Color32::from_rgb(28, 32, 30);
-pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(38, 44, 41);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(150, 160, 155);
+pub const ACCENT: Color32 = Color32::from_rgb(43, 111, 214);
+pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(79, 216, 240);
+pub const BG: Color32 = Color32::from_rgb(13, 19, 32);
+pub const BG_SHELL: Color32 = Color32::from_rgb(17, 26, 43);
+pub const BG_CARD: Color32 = Color32::from_rgb(27, 39, 64);
+pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(36, 50, 79);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(148, 166, 194);
 
 pub fn apply(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
@@ -40,8 +40,8 @@ pub fn apply(ctx: &egui::Context) {
         let v = &mut style.visuals;
         *v = egui::Visuals::dark();
         v.panel_fill = BG;
-        v.window_fill = Color32::from_rgb(22, 25, 24);
-        v.extreme_bg_color = Color32::from_rgb(20, 23, 22);
+        v.window_fill = Color32::from_rgb(23, 34, 56);
+        v.extreme_bg_color = Color32::from_rgb(15, 23, 38);
         v.selection.bg_fill = ACCENT;
         v.selection.stroke = Stroke::new(2.0, Color32::WHITE);
         v.hyperlink_color = ACCENT_BRIGHT;
@@ -50,12 +50,12 @@ pub fn apply(ctx: &egui::Context) {
 
         let w = &mut v.widgets;
         w.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_gray(220));
-        w.inactive.weak_bg_fill = Color32::from_rgb(36, 41, 39);
-        w.inactive.bg_fill = Color32::from_rgb(36, 41, 39);
-        w.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(82, 92, 87));
+        w.inactive.weak_bg_fill = Color32::from_rgb(30, 43, 69);
+        w.inactive.bg_fill = Color32::from_rgb(30, 43, 69);
+        w.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(58, 79, 115));
         w.inactive.fg_stroke = Stroke::new(1.0, Color32::from_gray(225));
-        w.hovered.weak_bg_fill = Color32::from_rgb(52, 60, 56);
-        w.hovered.bg_fill = Color32::from_rgb(52, 60, 56);
+        w.hovered.weak_bg_fill = Color32::from_rgb(43, 62, 99);
+        w.hovered.bg_fill = Color32::from_rgb(43, 62, 99);
         w.hovered.bg_stroke = Stroke::new(2.0, ACCENT_BRIGHT);
         w.active.weak_bg_fill = ACCENT;
         w.active.bg_fill = ACCENT;

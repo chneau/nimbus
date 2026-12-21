@@ -847,6 +847,16 @@ fn choice<T: PartialEq + Copy>(
     choice_focus(ui, label, value, options, false)
 }
 
+fn choice_tip<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+    tip: &str,
+) -> bool {
+    choice_focus_tip(ui, label, value, options, false, Some(tip))
+}
+
 fn choice_focus<T: PartialEq + Copy>(
     ui: &mut Ui,
     label: &str,
@@ -854,9 +864,23 @@ fn choice_focus<T: PartialEq + Copy>(
     options: &[(T, &str)],
     focus_selected: bool,
 ) -> bool {
+    choice_focus_tip(ui, label, value, options, focus_selected, None)
+}
+
+fn choice_focus_tip<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+    focus_selected: bool,
+    tip: Option<&str>,
+) -> bool {
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
+        let (rect, label_response) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
+        if let Some(tip) = tip {
+            label_response.on_hover_text(tip);
+        }
         ui.painter().text(
             rect.left_center(),
             Align2::LEFT_CENTER,
@@ -865,12 +889,15 @@ fn choice_focus<T: PartialEq + Copy>(
             Color32::from_gray(200),
         );
         for (v, text) in options {
-            let r = ui.add(
+            let mut r = ui.add(
                 egui::Button::new(*text)
                     .selected(*value == *v)
                     .min_size(vec2(0.0, 36.0))
                     .corner_radius(18.0),
             );
+            if let Some(tip) = tip {
+                r = r.on_hover_text(tip);
+            }
             if focus_selected && *value == *v {
                 r.request_focus();
             }
@@ -931,6 +958,16 @@ fn dropdown<T: PartialEq + Copy>(
     value: &mut T,
     options: &[(T, &str)],
 ) -> bool {
+    dropdown_tip(ui, label, value, options, None)
+}
+
+fn dropdown_tip<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+    tip: Option<&str>,
+) -> bool {
     let selected = options
         .iter()
         .find(|(v, _)| *v == *value)
@@ -938,7 +975,10 @@ fn dropdown<T: PartialEq + Copy>(
     let width = (ui.available_width() - 250.0).clamp(180.0, 420.0);
     let mut changed = false;
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
+        let (rect, label_response) = ui.allocate_exact_size(vec2(220.0, 36.0), Sense::hover());
+        if let Some(tip) = tip {
+            label_response.on_hover_text(tip);
+        }
         ui.painter().text(
             rect.left_center(),
             Align2::LEFT_CENTER,
@@ -960,6 +1000,9 @@ fn dropdown<T: PartialEq + Copy>(
                     }
                 }
             });
+        if let Some(tip) = tip {
+            combo.response.clone().on_hover_text(tip);
+        }
         focus_scroll(ui, &combo.response);
     });
     changed
@@ -1211,29 +1254,43 @@ impl SettingsUi {
                 " ms",
                 "Reorder buffer before decode: lower is snappier, higher hides network jitter.",
             );
-            self.changed |= dropdown(
+            self.changed |= dropdown_tip(
                 ui,
                 "Forced presentation FPS",
                 &mut self.settings.present_fps,
                 &[(0, "Off"), (24, "24"), (30, "30"), (40, "40"), (60, "60")],
+                Some("Pace presentation to a fixed FPS; Off follows the display."),
             );
             let upscalers: Vec<(Upscaling, &str)> =
                 Upscaling::ALL.iter().map(|u| (*u, u.label())).collect();
             self.changed |= choice(ui, "Upscaling", &mut self.settings.upscaling, &upscalers);
             let scalings: Vec<(ScalingMode, &str)> =
                 ScalingMode::ALL.iter().map(|s| (*s, s.label())).collect();
-            self.changed |= choice(ui, "Scaling", &mut self.settings.scaling, &scalings);
+            self.changed |= choice_tip(
+                ui,
+                "Scaling",
+                &mut self.settings.scaling,
+                &scalings,
+                "Fit, Stretch, Crop or Integer scaling; applies live and works with FSR.",
+            );
             let hdrs: Vec<(HdrMode, &str)> = HdrMode::ALL.iter().map(|h| (*h, h.label())).collect();
-            self.changed |= choice(ui, "HDR output", &mut self.settings.hdr, &hdrs);
+            self.changed |= choice_tip(
+                ui,
+                "HDR output",
+                &mut self.settings.hdr,
+                &hdrs,
+                "Tone-mapped HDR output when the display supports it; leave Off for SDR screens.",
+            );
             let frame_gen: Vec<(FrameGeneration, &str)> = FrameGeneration::ALL
                 .iter()
                 .map(|f| (*f, f.label()))
                 .collect();
-            self.changed |= choice(
+            self.changed |= choice_tip(
                 ui,
                 "Frame generation",
                 &mut self.settings.frame_generation,
                 &frame_gen,
+                "Blend or motion flow adds intermediate frames toward the display refresh; off with FSR.",
             );
             if self.settings.frame_generation == FrameGeneration::Flow {
                 ui.label(
@@ -1369,21 +1426,23 @@ impl SettingsUi {
             {
                 use crate::settings::{GyroMode, TouchpadMode};
                 use crate::touch_gamepad::TouchLayoutPreset;
-                self.changed |= choice(
+                self.changed |= choice_tip(
                     ui,
                     "On-screen touch gamepad",
                     &mut self.settings.touch_gamepad,
                     &[(true, "On"), (false, "Off")],
+                    "Show virtual controls over the stream; touches outside still drive the UI.",
                 );
                 let touch_layouts: Vec<(TouchLayoutPreset, &str)> = TouchLayoutPreset::ALL
                     .iter()
                     .map(|preset| (*preset, preset.label()))
                     .collect();
-                self.changed |= choice(
+                self.changed |= choice_tip(
                     ui,
                     "Touch gamepad layout",
                     &mut self.settings.touch_layout,
                     &touch_layouts,
+                    "Choose the on-screen control arrangement.",
                 );
                 let mut touch_scale = (self.settings.touch_scale * 100.0).round() as u32;
                 if slider_u32(
@@ -1413,7 +1472,13 @@ impl SettingsUi {
                 }
                 let gyros: Vec<(GyroMode, &str)> =
                     GyroMode::ALL.iter().map(|g| (*g, g.label())).collect();
-                self.changed |= choice(ui, "Gyro aim", &mut self.settings.gyro, &gyros);
+                self.changed |= choice_tip(
+                    ui,
+                    "Gyro aim",
+                    &mut self.settings.gyro,
+                    &gyros,
+                    "Map device tilt to the right stick or mouse.",
+                );
                 if self.settings.gyro != GyroMode::Off {
                     let mut gyro = (self.settings.gyro_sensitivity * 100.0).round() as u32;
                     if slider_u32(
@@ -1431,30 +1496,34 @@ impl SettingsUi {
                 }
                 let touchpads: Vec<(TouchpadMode, &str)> =
                     TouchpadMode::ALL.iter().map(|t| (*t, t.label())).collect();
-                self.changed |= choice(
+                self.changed |= choice_tip(
                     ui,
                     "Touchpad remap",
                     &mut self.settings.touchpad,
                     &touchpads,
+                    "Map controller touchpad movement to the right stick or mouse.",
                 );
-                self.changed |= choice(
+                self.changed |= choice_tip(
                     ui,
                     "Picture-in-picture when leaving",
                     &mut self.settings.pip_on_leave,
                     &[(true, "On"), (false, "Off")],
+                    "Enter picture-in-picture when streaming and leaving the app.",
                 );
             }
-            self.changed |= choice(
+            self.changed |= choice_tip(
                 ui,
                 "Adaptive resolution & bitrate",
                 &mut self.settings.adaptive_resolution,
                 &[(false, "Off"), (true, "On")],
+                "Adjust resolution and bitrate at runtime from loss, jitter and RTT within the cap.",
             );
-            self.changed |= choice(
+            self.changed |= choice_tip(
                 ui,
                 "Voice chat microphone",
                 &mut self.settings.voice_chat,
                 &[(false, "Off"), (true, "On")],
+                "Send microphone audio as Opus to the stream; Android asks for permission.",
             );
             self.changed |= slider_u32(
                 ui,
@@ -1716,7 +1785,26 @@ impl SettingsUi {
                     ui.label("Quit Nimbus and launch it again to use the new build.");
                 }
                 UpdateState::Failed(error) => {
-                    ui.label(RichText::new(error).color(Color32::from_rgb(255, 120, 120)));
+                    Frame::new()
+                        .fill(Color32::from_rgb(48, 24, 24))
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(200, 90, 90)))
+                        .corner_radius(8)
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(
+                                RichText::new(format!("Update failed: {error}"))
+                                    .strong()
+                                    .color(Color32::from_rgb(255, 150, 150)),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "Full details are in Export diagnostics or Create GitHub issue in Advanced. Logs: {}",
+                                    self.logs.display()
+                                ))
+                                .color(TEXT_DIM),
+                            );
+                        });
                     if focus_button(ui, "Check again").clicked() {
                         self.check_updates = true;
                     }
@@ -2898,7 +2986,12 @@ fn draw_touch_gamepad(
     };
     let inactive = Color32::from_white_alpha(alpha(38));
     let outline = Color32::from_white_alpha(alpha(110));
-    let active = Color32::from_rgba_unmultiplied(120, 235, 150, alpha(120));
+    let active = Color32::from_rgba_unmultiplied(
+        ACCENT_BRIGHT.r(),
+        ACCENT_BRIGHT.g(),
+        ACCENT_BRIGHT.b(),
+        alpha(120),
+    );
     let button_bit = |region: TouchRegion| region.button_bit().unwrap_or(0);
     for region in TouchRegion::ALL {
         if region == TouchRegion::MousePad && overlay.layout.mouse_pad.is_none() {
