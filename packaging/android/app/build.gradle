@@ -4,7 +4,28 @@ plugins {
 
 def cargoVersion = {
     def match = file("${rootDir}/../../Cargo.toml").text =~ /(?m)^version\s*=\s*"([^"]+)"/
-    match.find() ? match.group(1) : "0.0.0"
+    if (!match.find()) {
+        throw new GradleException("Unable to read version from Cargo.toml")
+    }
+    match.group(1)
+}()
+
+def cargoVersionCode = {
+    def match = cargoVersion =~ /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/
+    if (!match.matches()) {
+        throw new GradleException("Cargo.toml version '${cargoVersion}' is not a valid semantic version")
+    }
+    def major = match.group(1) as long
+    def minor = match.group(2) as long
+    def patch = match.group(3) as long
+    if (minor > 999 || patch > 999) {
+        throw new GradleException("Cargo.toml version '${cargoVersion}' has minor or patch greater than 999")
+    }
+    def versionCode = major * 1000000L + minor * 1000L + patch
+    if (versionCode < 1 || versionCode > 2100000000L) {
+        throw new GradleException("Cargo.toml version '${cargoVersion}' produces invalid Android versionCode ${versionCode}")
+    }
+    versionCode as int
 }()
 
 def rustlsVerifierVersion = {
@@ -41,7 +62,7 @@ android {
         applicationId "dev.nimbus.nimbus"
         minSdk 26
         targetSdk 35
-        versionCode 1
+        versionCode cargoVersionCode
         versionName cargoVersion
     }
 

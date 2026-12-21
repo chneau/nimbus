@@ -10,8 +10,9 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@drawable/nimbus"
+        android:icon="@mipmap/ic_launcher"
         android:label="Nimbus"
+        android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
         <activity
             android:name="dev.nimbus.nimbus.MainActivity"
