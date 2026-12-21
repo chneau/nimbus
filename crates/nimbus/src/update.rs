@@ -285,7 +285,7 @@ fn extract_binary(archive: &Path, staging: &Path) -> Result<PathBuf, String> {
         }
         return Ok(output);
     }
-    Err("Update archive has no nimbus binary".to_owned())
+    Err("Update archive does not contain a nimbus binary.".to_owned())
 }
 
 #[cfg(windows)]
@@ -298,7 +298,7 @@ fn extract_binary(archive: &Path, staging: &Path) -> Result<PathBuf, String> {
         zip::ZipArchive::new(file).map_err(|e| format!("Could not read update archive: {e}"))?;
     let mut entry = zip
         .by_name("nimbus.exe")
-        .map_err(|e| format!("Could not find nimbus.exe in update archive: {e}"))?;
+        .map_err(|e| format!("Update archive does not contain nimbus.exe: {e}"))?;
     let size = entry.size();
     if !(4096..=MAX_UPDATE_BINARY).contains(&size) {
         return Err(format!("Update binary has an invalid size: {size} bytes."));
@@ -341,10 +341,173 @@ fn install_dir() -> Result<PathBuf, String> {
 }
 
 #[cfg(not(windows))]
+fn backup_stamp() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let days = i64::try_from(seconds / 86_400).unwrap_or(i64::MAX);
+    let daytime = seconds % 86_400;
+    let hour = daytime / 3_600;
+    let minute = (daytime % 3_600) / 60;
+    let second = daytime % 60;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}{month:02}{day:02}-{hour:02}{minute:02}{second:02}")
+}
+
+#[cfg(not(windows))]
+fn create_backup(target: &Path, parent: &Path) -> Result<Option<PathBuf>, String> {
+    let metadata = match std::fs::metadata(target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect existing Nimbus binary at {}: {error}",
+                target.display()
+            ));
+        }
+    };
+    if !metadata.is_file() {
+        return Err(format!(
+            "Cannot back up {} because it is not a regular file.",
+            target.display()
+        ));
+    }
+    let mut source = std::fs::File::open(target).map_err(|e| {
+        format!(
+            "Could not open existing Nimbus binary at {} for backup: {e}",
+            target.display()
+        )
+    })?;
+    let base = format!("nimbus.bak-{}", backup_stamp());
+    let mut chosen = None;
+    for index in 0..1_000u32 {
+        let name = if index == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{index:03}")
+        };
+        let path = parent.join(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => {
+                chosen = Some((path, file));
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "Could not create backup {}: {error}",
+                    path.display()
+                ));
+            }
+        }
+    }
+    let Some((path, mut file)) = chosen else {
+        return Err(format!(
+            "Could not choose an unused backup name for {} in {}.",
+            target.display(),
+            parent.display()
+        ));
+    };
+    let backup_result = (|| -> Result<(), String> {
+        std::io::copy(&mut source, &mut file)
+            .map_err(|e| format!("Could not write backup {}: {e}", path.display()))?;
+        file.sync_all()
+            .map_err(|e| format!("Could not flush backup {}: {e}", path.display()))?;
+        std::fs::set_permissions(&path, metadata.permissions()).map_err(|e| {
+            format!(
+                "Could not set permissions on backup {}: {e}",
+                path.display()
+            )
+        })?;
+        Ok(())
+    })();
+    if let Err(error) = backup_result {
+        if let Err(remove_error) = std::fs::remove_file(&path) {
+            tracing::warn!(
+                "Could not remove incomplete backup {}: {remove_error}",
+                path.display()
+            );
+        }
+        return Err(error);
+    }
+    Ok(Some(path))
+}
+
+#[cfg(not(windows))]
+fn prune_backups(parent: &Path, current: &Path) {
+    let entries = match std::fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(
+                "Could not read {} to prune old Nimbus backups: {error}",
+                parent.display()
+            );
+            return;
+        }
+    };
+    let mut backups: Vec<(String, PathBuf)> = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(
+                    "Could not inspect an entry in {} while pruning backups: {error}",
+                    parent.display()
+                );
+                continue;
+            }
+        };
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if !name.starts_with("nimbus.bak-") {
+            continue;
+        }
+        match entry.file_type() {
+            Ok(file_type) if file_type.is_file() => {
+                backups.push((name.to_owned(), entry.path()));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(
+                    "Could not inspect backup {}: {error}",
+                    entry.path().display()
+                );
+            }
+        }
+    }
+    backups.sort_by(|left, right| right.0.cmp(&left.0));
+    for (_, path) in backups.into_iter().skip(3) {
+        if path == current {
+            continue;
+        }
+        if let Err(error) = std::fs::remove_file(&path) {
+            tracing::warn!(
+                "Could not remove old Nimbus backup {}: {error}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
 fn install_binary(source: &Path, target: &Path) -> Result<(), String> {
     let parent = target
         .parent()
-        .ok_or_else(|| "Invalid install path.".to_owned())?;
+        .ok_or_else(|| format!("Install path {} has no parent directory.", target.display()))?;
     std::fs::create_dir_all(parent)
         .map_err(|e| format!("Could not create Applications directory: {e}"))?;
     let temporary = parent.join(format!(".nimbus.new-{}", std::process::id()));
@@ -357,12 +520,21 @@ fn install_binary(source: &Path, target: &Path) -> Result<(), String> {
             std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755))
                 .map_err(|e| format!("Could not set executable permissions: {e}"))?;
         }
+        if let Some(backup) = create_backup(target, parent)? {
+            prune_backups(parent, &backup);
+        }
         std::fs::rename(&temporary, target)
             .map_err(|e| format!("Could not replace {}: {e}", target.display()))?;
         Ok(())
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
+    if result.is_err()
+        && let Err(error) = std::fs::remove_file(&temporary)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            "Could not remove staged binary {}: {error}",
+            temporary.display()
+        );
     }
     result
 }
@@ -424,36 +596,93 @@ fn install_binary(source: &Path, target: &Path) -> Result<(), String> {
         .map_err(|e| format!("Could not start update helper: {e}"))
 }
 
+async fn remove_file_if_present(path: &Path, description: &str) {
+    if let Err(error) = tokio::fs::remove_file(path).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("Could not remove {description} {}: {error}", path.display());
+    }
+}
+
+async fn remove_dir_if_present(path: &Path, description: &str) {
+    if let Err(error) = tokio::fs::remove_dir_all(path).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("Could not remove {description} {}: {error}", path.display());
+    }
+}
+
+async fn cleanup_update_dirs(updates: &Path, keep: &Path) {
+    let mut entries = match tokio::fs::read_dir(updates).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            tracing::warn!("Could not read update cache {}: {error}", updates.display());
+            return;
+        }
+    };
+    loop {
+        match entries.next_entry().await {
+            Ok(Some(entry)) => {
+                let path = entry.path();
+                if path == keep {
+                    continue;
+                }
+                match entry.file_type().await {
+                    Ok(file_type) if file_type.is_dir() => {
+                        if let Err(error) = tokio::fs::remove_dir_all(&path).await {
+                            tracing::warn!(
+                                "Could not remove stale update directory {}: {error}",
+                                path.display()
+                            );
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            "Could not inspect update cache entry {}: {error}",
+                            path.display()
+                        );
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                tracing::warn!("Could not read update cache {}: {error}", updates.display());
+                break;
+            }
+        }
+    }
+}
+
 pub async fn install(release: &Release, cache: &Path) -> Result<PathBuf, String> {
     if !CAN_INSTALL {
         return Err("Updates can only be installed on Linux/Steam Deck and Windows.".into());
     }
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("Nimbus/", env!("CARGO_PKG_VERSION")))
-        .timeout(DOWNLOAD_TIMEOUT)
-        .build()
-        .map_err(|e| format!("Could not create update client: {e}"))?;
-    let directory =
-        cache
-            .join("updates")
-            .join(format!("{}-{}", safe_tag(&release.tag), std::process::id()));
-    tokio::fs::create_dir_all(&directory)
-        .await
-        .map_err(|e| format!("Could not create update directory: {e}"))?;
+    let updates = cache.join("updates");
+    let directory = updates.join(format!("{}-{}", safe_tag(&release.tag), std::process::id()));
     let result: Result<PathBuf, String> = async {
+        let client = reqwest::Client::builder()
+            .user_agent(concat!("Nimbus/", env!("CARGO_PKG_VERSION")))
+            .timeout(DOWNLOAD_TIMEOUT)
+            .build()
+            .map_err(|e| format!("Could not create update client: {e}"))?;
+        tokio::fs::create_dir_all(&directory)
+            .await
+            .map_err(|e| format!("Could not create update directory: {e}"))?;
         let archive = directory.join(&release.asset_name);
         let pending = directory.join(format!(".{}.part", release.asset_name));
         let actual = match download(&client, &release.asset_url, &pending).await {
             Ok(hash) => hash,
             Err(e) => {
-                let _ = tokio::fs::remove_file(&pending).await;
+                remove_file_if_present(&pending, "partial update download").await;
                 return Err(e);
             }
         };
         let checksums = match fetch_text(&client, &release.checksums_url).await {
             Ok(text) => text,
             Err(e) => {
-                let _ = tokio::fs::remove_file(&pending).await;
+                remove_file_if_present(&pending, "partial update download").await;
                 return Err(e);
             }
         };
@@ -464,14 +693,14 @@ pub async fn install(release: &Release, cache: &Path) -> Result<PathBuf, String>
             )
         })?;
         if actual != expected {
-            let _ = tokio::fs::remove_file(&pending).await;
+            remove_file_if_present(&pending, "partial update download").await;
             return Err("Downloaded update failed SHA-256 verification.".into());
         }
         tokio::fs::rename(&pending, &archive)
             .await
             .map_err(|e| format!("Could not store verified update: {e}"))?;
         let staging = directory.join("staging");
-        let _ = tokio::fs::remove_dir_all(&staging).await;
+        remove_dir_if_present(&staging, "previous update staging directory").await;
         let archive_for_extract = archive.clone();
         let staging_for_extract = staging.clone();
         let binary = tokio::task::spawn_blocking(move || {
@@ -487,6 +716,7 @@ pub async fn install(release: &Release, cache: &Path) -> Result<PathBuf, String>
         Ok(target)
     }
     .await;
-    let _ = tokio::fs::remove_dir_all(&directory).await;
+    remove_dir_if_present(&directory, "update directory").await;
+    cleanup_update_dirs(&updates, &directory).await;
     result
 }
