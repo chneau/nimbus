@@ -31,10 +31,10 @@ use winit::event::{
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 #[cfg(not(target_os = "android"))]
-use winit::window::Fullscreen;
-#[cfg(not(target_os = "android"))]
 use winit::window::WindowLevel;
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
+#[cfg(not(target_os = "android"))]
+use winit::window::{Fullscreen, Icon};
 use xcloud::protocol::input::{KeyEvent as StreamKeyEvent, MouseEvent};
 use xcloud::stream::{Command, StreamHandle};
 
@@ -63,6 +63,15 @@ fn set_deck_scale() {
             std::env::set_var("WINIT_X11_SCALE_FACTOR", "1");
         }
     }
+}
+
+#[cfg(not(target_os = "android"))]
+fn window_icon() -> Option<Icon> {
+    let image = image::load_from_memory(include_bytes!("../assets/nimbus-icon.png"))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = (image.width(), image.height());
+    Icon::from_rgba(image.into_raw(), width, height).ok()
 }
 
 fn egui_key(key: &Key) -> Option<egui::Key> {
@@ -483,6 +492,7 @@ impl Shell {
         #[cfg(not(target_os = "android"))]
         let mut attrs = Window::default_attributes()
             .with_title("Nimbus")
+            .with_window_icon(window_icon())
             .with_inner_size(size)
             .with_min_inner_size(LogicalSize::new(720.0, 450.0))
             .with_fullscreen(

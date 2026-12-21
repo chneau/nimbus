@@ -67,6 +67,7 @@ PREFIX=$(python3 -c 'import os,sys; print(os.path.abspath(os.path.expanduser(sys
 HOME=$(python3 -c 'import os; print(os.path.abspath(os.path.expanduser("~")))')
 BIN="$PREFIX/nimbus"
 ICON="$HOME/.local/share/icons/nimbus.png"
+ICON_THEME="$HOME/.local/share/icons/hicolor/256x256/apps/nimbus.png"
 DESKTOP="$HOME/.local/share/applications/nimbus.desktop"
 
 steam_running() {
@@ -139,10 +140,11 @@ curl -fL --retry 3 -o "$TMP/SHA256SUMS" "$SUMS_URL"
 tar -xzf "$TMP/$ASSET" -C "$TMP"
 [[ -f "$TMP/nimbus" ]] || die "archive did not contain nimbus"
 
-mkdir -p "$PREFIX" "$HOME/.local/share/icons" "$HOME/.local/share/applications"
+mkdir -p "$PREFIX" "$HOME/.local/share/icons" "$HOME/.local/share/icons/hicolor/256x256/apps" "$HOME/.local/share/applications"
 install -m 755 "$TMP/nimbus" "$BIN"
 curl -fL --retry 3 -o "$TMP/nimbus.png" "https://raw.githubusercontent.com/$REPO/$TAG/packaging/linux/nimbus.png"
 install -m 644 "$TMP/nimbus.png" "$ICON"
+install -m 644 "$TMP/nimbus.png" "$ICON_THEME"
 
 python3 - "$DESKTOP" "$BIN" "$ICON" <<'PY'
 import sys

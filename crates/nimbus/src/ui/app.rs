@@ -360,6 +360,7 @@ pub struct App {
     pub ui_scroll: egui::Vec2,
     pub key_capture: Option<KeyAction>,
     pub controller_tex: Option<egui::TextureHandle>,
+    pub logo_tex: Option<egui::TextureHandle>,
     pub touch_overlay: Option<TouchOverlay>,
 }
 
@@ -476,6 +477,7 @@ impl App {
             ui_scroll: egui::Vec2::ZERO,
             key_capture: None,
             controller_tex: None,
+            logo_tex: None,
             touch_overlay: None,
         };
         app.tab = match std::env::var("NIMBUS_TAB").as_deref() {

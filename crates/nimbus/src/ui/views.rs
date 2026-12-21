@@ -152,6 +152,7 @@ fn login(app: &mut App, ui: &mut Ui) {
                     (ui.available_height() * if compact { 0.04 } else { 0.12 })
                         .max(if compact { 12.0 } else { 20.0 }),
                 );
+        nimbus_logo(ui, &mut app.logo_tex, if compact { 64.0 } else { 96.0 });
         ui.label(
             RichText::new("NIMBUS")
                 .size(56.0)
@@ -326,13 +327,38 @@ fn login(app: &mut App, ui: &mut Ui) {
     }
 }
 
-fn brand(ui: &mut Ui) {
-    ui.label(
-        RichText::new("NIMBUS")
-            .size(26.0)
-            .strong()
-            .color(ACCENT_BRIGHT),
-    );
+fn nimbus_logo(
+    ui: &mut Ui,
+    texture: &mut Option<egui::TextureHandle>,
+    height: f32,
+) -> Option<egui::Response> {
+    if texture.is_none()
+        && let Ok(image) = image::load_from_memory(include_bytes!("../../assets/nimbus-logo.png"))
+    {
+        let image = image.to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+        *texture = Some(
+            ui.ctx()
+                .load_texture("nimbus-logo", pixels, egui::TextureOptions::LINEAR),
+        );
+    }
+    let texture = texture.as_ref()?;
+    let image_size = texture.resolution_vec2();
+    let size = vec2(height * image_size.x / image_size.y, height);
+    Some(ui.add(egui::Image::new((texture.id(), size)).fit_to_exact_size(size)))
+}
+
+fn brand(app: &mut App, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        nimbus_logo(ui, &mut app.logo_tex, 32.0);
+        ui.label(
+            RichText::new("NIMBUS")
+                .size(26.0)
+                .strong()
+                .color(ACCENT_BRIGHT),
+        );
+    });
 }
 
 fn tab_button(app: &mut App, ui: &mut Ui, tab: Tab, width: f32) {
@@ -380,7 +406,7 @@ fn home(app: &mut App, ui: &mut Ui) {
             let narrow = ui.available_width() < 950.0;
             if narrow {
                 ui.horizontal(|ui| {
-                    brand(ui);
+                    brand(app, ui);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         session_info(app, ui);
                     });
@@ -396,7 +422,7 @@ fn home(app: &mut App, ui: &mut Ui) {
                 });
             } else {
                 ui.horizontal(|ui| {
-                    brand(ui);
+                    brand(app, ui);
                     ui.add_space(24.0);
                     for tab in Tab::ALL {
                         tab_button(app, ui, tab, 150.0);

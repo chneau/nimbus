@@ -9,7 +9,12 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/nimbus "$APP/Contents/MacOS/nimbus"
 ICONSET=$(mktemp -d)/nimbus.iconset
-mkdir "$ICONSET" && cp packaging/icons/nimbus-1024.png "$ICONSET/icon_512x512@2x.png"
+mkdir "$ICONSET"
+for size in 16 32 128 256 512; do
+  double=$((size * 2))
+  sips -z "$size" "$size" packaging/icons/nimbus-1024.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  sips -z "$double" "$double" packaging/icons/nimbus-1024.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/nimbus.icns"
 VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 cat > "$APP/Contents/Info.plist" <<PLIST

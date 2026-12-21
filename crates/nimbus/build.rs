@@ -28,8 +28,22 @@ fn link_macos_symbols() {
     }
 }
 
+fn embed_windows_icon() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let icon = "../../packaging/icons/nimbus.ico";
+    println!("cargo:rerun-if-changed={icon}");
+    let mut resource = winresource::WindowsResource::new();
+    resource.set_icon(icon);
+    resource
+        .compile()
+        .expect("compile Windows application icon resource");
+}
+
 fn main() {
     link_macos_symbols();
+    embed_windows_icon();
     let tag = env::var("NIMBUS_RELEASE_TAG")
         .ok()
         .filter(|v| !v.is_empty())

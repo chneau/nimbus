@@ -29,6 +29,7 @@ try {
     $Link = $Shell.CreateShortcut((Join-Path $StartMenu "Nimbus.lnk"))
     $Link.TargetPath = Join-Path $Dest "nimbus.exe"
     $Link.WorkingDirectory = $Dest
+    $Link.IconLocation = (Join-Path $Dest "nimbus.exe") + ",0"
     $Link.Save()
     Write-Host "Installed $(Join-Path $Dest 'nimbus.exe')"
 }

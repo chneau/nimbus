@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 default-run = "nimbus"
 
+[build-dependencies]
+winresource.workspace = true
+
 [lib]
 name = "main"
 path = "src/lib.rs"
