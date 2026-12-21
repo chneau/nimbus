@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-cargo build --release -p nimbus
+cargo build --release -p nimbus --locked
 
 APP=target/Nimbus.app
 rm -rf "$APP"
@@ -32,12 +32,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSMicrophoneUsageDescription</key><string>Nimbus uses the microphone for voice chat.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>GCSupportsGameMode</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><false/>
 </dict>
 </plist>
 PLIST
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+codesign --force --deep --sign - "$APP"
 echo "Built $APP"
 otool -L "$APP/Contents/MacOS/nimbus" | sed 's/^/  /'
