@@ -77,6 +77,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ${{ matrix.name }}
+          add-rust-environment-hash-key: false
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -86,11 +87,21 @@ jobs:
         if: runner.os == 'Linux' && matrix.arch == 'x86_64'
         run: sudo apt-get install -y nasm
 
-      - name: Install NASM
+      - name: Cache NASM
         if: runner.os == 'Windows'
-        run: |
-          choco install nasm -y
-          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append
+        id: cache-nasm
+        uses: actions/cache@v6.1.0
+        with:
+          path: C:\Program Files\NASM
+          key: nasm-2.16.03-windows
+
+      - name: Install NASM
+        if: runner.os == 'Windows' && steps.cache-nasm.outputs.cache-hit != 'true'
+        run: choco install nasm -y
+
+      - name: Add NASM to PATH
+        if: runner.os == 'Windows'
+        run: echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - name: Set FFmpeg directory
         if: runner.os == 'Linux'
@@ -130,6 +141,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: macos-arm64
+          add-rust-environment-hash-key: false
 
       - name: Build DMG
         run: packaging/macos/dmg.sh
@@ -163,6 +175,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: android-arm64
+          add-rust-environment-hash-key: false
+
+      - name: Cache Android SDK packages
+        id: android-sdk-cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.2.12479018
+            /usr/local/lib/android/sdk/platforms/android-35
+            /usr/local/lib/android/sdk/build-tools/35.0.0
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-sdk-api35-ndk27.2.12479018-buildtools35.0.0-cmake3.22.1
 
       - name: Install Android SDK and NDK
         env:
@@ -171,12 +195,17 @@ jobs:
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME" -name sdkmanager | head -n1)
           yes | "$SDKMANAGER" --licenses >/dev/null
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          if [ "${{ steps.android-sdk-cache.outputs.cache-hit }}" != "true" ]; then
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          fi
           sudo apt-get update
           sudo apt-get install -y nasm
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+        run: |
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked
+          fi
 
       - uses: gradle/actions/setup-gradle@v6.5.0
         with:
