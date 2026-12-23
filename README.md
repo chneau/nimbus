@@ -136,8 +136,9 @@ Runtime work, grouped by where it removes latency or jitter:
   immediately, with a 16 ms heartbeat. Up to four controllers are tracked
   independently, and app-event → packet latency, coalescing and drops are
   counted in F1.
-* 48 kHz Opus decoded in pure Rust, low-latency audio output with an
-  adjustable buffer, underrun/overrun counters and manual audio delay.
+* 48 kHz Opus decoded with FFmpeg on Linux and pure Rust elsewhere, low-latency
+  audio output with an adjustable buffer, underrun/overrun counters and manual
+  audio delay.
 
 **UI and diagnostics**
 * Event-driven egui rendering with a 2 Hz idle cadence; focus/nav changes
@@ -155,8 +156,8 @@ Runtime work, grouped by where it removes latency or jitter:
 * Release builds use thin LTO and one codegen unit; dependencies stay
   optimized in dev so decode/network latency is representative while
   developing.
-* Linux builds use a static FFmpeg (H.264 + VA-API); no FFmpeg is linked on
-  macOS. The Deck build runs in a pinned Ubuntu 22.04 container; arm64 Linux
+* Linux builds use a static FFmpeg (H.264 + Opus + VA-API); no FFmpeg is linked
+  on macOS. The Deck build runs in a pinned Ubuntu 22.04 container; arm64 Linux
   builds natively on an Ubuntu 22.04 arm64 runner, with VA-API when the
   platform exposes it.
 * SteamOS pins the UI scale to 1 for the 1280×800 panel, so no scale-factor
@@ -345,7 +346,7 @@ self-contained.
 | `mise run release:macos` | build the DMG and publish GitHub release `v<version>` with generated notes (`--draft` / `--prerelease` pass through) |
 | `mise run deck:build` | Steam Deck (x86_64 Linux) release in Docker → `target/deck/` |
 | `mise run release:deck` | build and publish the Steam Deck tarball as a GitHub release (optional tag; defaults to `v<version>`) |
-| `mise run ffmpeg` / `setup` | Linux build only: static FFmpeg (H.264 + VA-API); a no-op elsewhere |
+| `mise run ffmpeg` / `setup` | Linux build only: static FFmpeg (H.264 + Opus + VA-API); a no-op elsewhere |
 | `mise run windows:build` | native Windows release ZIP under `target/windows/` |
 | `mise run windows:release` | publish the Windows ZIP and checksum to GitHub |
 
@@ -393,7 +394,7 @@ flags: `--version TAG`, `--no-shortcut`, `--prefix DIR`.
 
 `mise run deck:build` (needs Docker, e.g. OrbStack / Docker Desktop) builds in
 an Ubuntu 22.04 container (glibc 2.35), using the same mise toolchain plus a
-minimal static FFmpeg (H.264 decoder + VA-API, built from source), and
+minimal static FFmpeg (H.264 + Opus decoders + VA-API, built from source), and
 writes `target/deck/nimbus` plus a tarball (and an AppImage when
 `appimagetool` is available). `mise run release:deck [tag]` builds the same
 artifact, writes `SHA256SUMS`, and publishes it with generated release notes.
@@ -506,8 +507,8 @@ crates/xcloud   protocol library (no UI): auth, GSSV API, catalog, WebRTC sessio
                 (str0m driver on a dedicated mio thread), input/control/message
                 channel protocols, ICE/Teredo helpers, mock server example
 crates/media    H.264 decoding (VideoToolbox + zero-copy Metal on Mac, FFmpeg/VA-API
-                on the Deck, Media Foundation/OpenH264 on Windows) and pure-Rust Opus
-                decoding/encoding
+                on the Deck, Media Foundation/OpenH264 on Windows) and Opus
+                decoding (FFmpeg on Linux, pure Rust elsewhere) plus pure-Rust encoding
 crates/nimbus   the app: winit window, gilrs controllers, cpal audio, wgpu renderer,
                 egui UI
 packaging/      macOS .app / DMG / release scripts, Linux/Steam Deck Docker build,
@@ -578,7 +579,7 @@ scripts/        build-ffmpeg.sh (Deck build), install-deck.sh, install-macos.sh,
   Settings → Advanced can force
   software decode. Windows self-update downloads the release ZIP, verifies
   `SHA256SUMS`, and replaces the running `nimbus.exe`; restart Nimbus to use it.
-* The Steam Deck still uses FFmpeg (H.264 + VA-API only). The DMA-BUF import
+* The Steam Deck still uses FFmpeg (H.264 + Opus + VA-API). The DMA-BUF import
   path requires `VULKAN_EXTERNAL_MEMORY_DMA_BUF` plus
   `VK_KHR_external_semaphore_fd`; when they are present the decoder imports one
   NV12 DRM-PRIME image and waits on the producer's sync file, and when they are

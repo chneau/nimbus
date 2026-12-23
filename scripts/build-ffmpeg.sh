@@ -8,7 +8,7 @@ fi
 
 VERSION=9.0.2
 SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
-CONFIG_REV=2
+CONFIG_REV=4
 
 PREFIX="${FFMPEG_DIR:?FFMPEG_DIR is not set - run this through mise (mise run ffmpeg)}"
 STAMP="$PREFIX/.nimbus-ffmpeg"
@@ -47,9 +47,9 @@ ARGS=(
   --enable-static --disable-shared --enable-pic
   --disable-programs --disable-doc --disable-debug --disable-network
   --disable-autodetect --disable-everything
-  --disable-avdevice --disable-avformat --disable-avfilter --disable-swscale --disable-swresample
+  --disable-avdevice --disable-avformat --disable-avfilter --disable-swscale --enable-swresample
   --enable-avcodec --enable-avutil --enable-pthreads
-  --enable-decoder=h264
+  --enable-decoder=h264,opus
 )
 
 case "$(uname -s)" in

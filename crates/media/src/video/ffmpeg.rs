@@ -1,4 +1,3 @@
-use std::ffi::CStr;
 use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +8,7 @@ use super::{
     BufferPool, CpuImage, DmaBufImage, DmaBufPlane, FrameImage, Matrix, PixelLayout, Plane,
     VideoFrame, export_sync_file,
 };
-use crate::MediaError;
+use crate::{MediaError, av_err};
 
 const DRM_FORMAT_NV12: u32 = 0x3231_564e;
 const DRM_FORMAT_R8: u32 = 0x2020_3852;
@@ -203,14 +202,6 @@ fn hw_candidates() -> &'static [(ff::AVHWDeviceType, ff::AVPixelFormat, &'static
         ff::AVPixelFormat::AV_PIX_FMT_VAAPI,
         "VA-API",
     )]
-}
-
-fn av_err(code: i32) -> String {
-    let mut buf = [0 as libc::c_char; 128];
-    unsafe {
-        ff::av_strerror(code, buf.as_mut_ptr(), buf.len());
-        CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
-    }
 }
 
 impl VideoDecoder {

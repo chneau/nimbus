@@ -35,3 +35,14 @@ pub(crate) fn init_ffmpeg() {
         ffmpeg_sys_next::av_log_set_level(ffmpeg_sys_next::AV_LOG_ERROR);
     });
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) fn av_err(code: i32) -> String {
+    let mut buf = [0 as libc::c_char; 128];
+    unsafe {
+        ffmpeg_sys_next::av_strerror(code, buf.as_mut_ptr(), buf.len());
+        std::ffi::CStr::from_ptr(buf.as_ptr())
+            .to_string_lossy()
+            .into_owned()
+    }
+}
